@@ -1,0 +1,377 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "route_code": "42",
+        "route_name": "Centro Histórico - Salvador del Mundo",
+        "description": "Conecta el Centro Histórico de San Salvador con la Plaza Divino Salvador del Mundo por Alameda Roosevelt.",
+        "color_hex": "#1D4ED8",
+        "direction": "outbound",
+        "label": "Hacia Salvador del Mundo",
+        "stops": [
+          {
+            "sequence_order": 1,
+            "name": "Plaza Gerardo Barrios",
+            "reference_note": "Frente a Catedral Metropolitana",
+            "coordinates": [-89.1912, 13.6978]
+          },
+          {
+            "sequence_order": 2,
+            "name": "Parque Bolívar",
+            "reference_note": "Costado sur sobre Calle Rubén Darío",
+            "coordinates": [-89.2007, 13.6974]
+          },
+          {
+            "sequence_order": 3,
+            "name": "Hospital Rosales",
+            "reference_note": "Entrada principal Alameda Roosevelt",
+            "coordinates": [-89.2054, 13.6992]
+          },
+          {
+            "sequence_order": 4,
+            "name": "Parque Cuscatlán",
+            "reference_note": "Acera norte sobre Alameda Roosevelt",
+            "coordinates": [-89.2082, 13.6978]
+          },
+          {
+            "sequence_order": 5,
+            "name": "Alameda Roosevelt",
+            "reference_note": "Esquina 49 Avenida Sur",
+            "coordinates": [-89.2168, 13.6995]
+          },
+          {
+            "sequence_order": 6,
+            "name": "Plaza Divino Salvador del Mundo",
+            "reference_note": "Bahía poniente frente al monumento",
+            "coordinates": [-89.2244, 13.7013]
+          }
+        ]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-89.1912, 13.6978],
+          [-89.1945, 13.6976],
+          [-89.1978, 13.6975],
+          [-89.2007, 13.6974],
+          [-89.2032, 13.6983],
+          [-89.2054, 13.6992],
+          [-89.2069, 13.6985],
+          [-89.2082, 13.6978],
+          [-89.2124, 13.6986],
+          [-89.2168, 13.6995],
+          [-89.2206, 13.7004],
+          [-89.2244, 13.7013]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_code": "42",
+        "route_name": "Centro Histórico - Salvador del Mundo",
+        "description": "Conecta el Centro Histórico de San Salvador con la Plaza Divino Salvador del Mundo por Alameda Roosevelt.",
+        "color_hex": "#1D4ED8",
+        "direction": "inbound",
+        "label": "Hacia Centro Histórico",
+        "stops": [
+          {
+            "sequence_order": 1,
+            "name": "Plaza Divino Salvador del Mundo",
+            "reference_note": "Bahía poniente frente al monumento",
+            "coordinates": [-89.2244, 13.7013]
+          },
+          {
+            "sequence_order": 2,
+            "name": "Alameda Roosevelt",
+            "reference_note": "Esquina 49 Avenida Sur",
+            "coordinates": [-89.2168, 13.6995]
+          },
+          {
+            "sequence_order": 3,
+            "name": "Parque Cuscatlán",
+            "reference_note": "Acera norte sobre Alameda Roosevelt",
+            "coordinates": [-89.2082, 13.6978]
+          },
+          {
+            "sequence_order": 4,
+            "name": "Hospital Rosales",
+            "reference_note": "Entrada principal Alameda Roosevelt",
+            "coordinates": [-89.2054, 13.6992]
+          },
+          {
+            "sequence_order": 5,
+            "name": "Parque Bolívar",
+            "reference_note": "Costado sur sobre Calle Rubén Darío",
+            "coordinates": [-89.2007, 13.6974]
+          },
+          {
+            "sequence_order": 6,
+            "name": "Plaza Gerardo Barrios",
+            "reference_note": "Frente a Catedral Metropolitana",
+            "coordinates": [-89.1912, 13.6978]
+          }
+        ]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-89.2244, 13.7013],
+          [-89.2206, 13.7001],
+          [-89.2168, 13.6995],
+          [-89.2125, 13.6982],
+          [-89.2082, 13.6978],
+          [-89.2067, 13.6986],
+          [-89.2054, 13.6992],
+          [-89.2031, 13.6980],
+          [-89.2007, 13.6974],
+          [-89.1976, 13.6972],
+          [-89.1942, 13.6974],
+          [-89.1912, 13.6978]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_code": "101-A",
+        "route_name": "Centro Histórico - Santa Tecla / UCA",
+        "description": "Ruta troncal entre el Centro Histórico, Estadio Mágico González, Bulevar Los Próceres, UCA y La Ceiba.",
+        "color_hex": "#0F766E",
+        "direction": "outbound",
+        "label": "Hacia Santa Tecla / UCA",
+        "stops": [
+          {
+            "sequence_order": 1,
+            "name": "Plaza Morazán",
+            "reference_note": "Costado norte Teatro Nacional",
+            "coordinates": [-89.1904, 13.6987]
+          },
+          {
+            "sequence_order": 2,
+            "name": "Parque Cuscatlán",
+            "reference_note": "Acera norte sobre Alameda Roosevelt",
+            "coordinates": [-89.2082, 13.6978]
+          },
+          {
+            "sequence_order": 3,
+            "name": "Estadio Mágico González",
+            "reference_note": "Portón sur sobre 49 Avenida Sur",
+            "coordinates": [-89.2161, 13.6939]
+          },
+          {
+            "sequence_order": 4,
+            "name": "Bulevar Los Próceres",
+            "reference_note": "Pasarela frente a gasolinera",
+            "coordinates": [-89.2310, 13.6818]
+          },
+          {
+            "sequence_order": 5,
+            "name": "UCA",
+            "reference_note": "Entrada peatonal sobre Autopista Sur",
+            "coordinates": [-89.2358, 13.6808]
+          },
+          {
+            "sequence_order": 6,
+            "name": "La Ceiba",
+            "reference_note": "Redondel La Ceiba, Antiguo Cuscatlán",
+            "coordinates": [-89.2455, 13.6788]
+          }
+        ]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-89.1904, 13.6987],
+          [-89.1950, 13.6985],
+          [-89.2005, 13.6981],
+          [-89.2046, 13.6979],
+          [-89.2082, 13.6978],
+          [-89.2122, 13.6959],
+          [-89.2161, 13.6939],
+          [-89.2205, 13.6895],
+          [-89.2258, 13.6849],
+          [-89.2310, 13.6818],
+          [-89.2335, 13.6812],
+          [-89.2358, 13.6808],
+          [-89.2408, 13.6798],
+          [-89.2455, 13.6788]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_code": "101-A",
+        "route_name": "Centro Histórico - Santa Tecla / UCA",
+        "description": "Ruta troncal entre el Centro Histórico, Estadio Mágico González, Bulevar Los Próceres, UCA y La Ceiba.",
+        "color_hex": "#0F766E",
+        "direction": "inbound",
+        "label": "Hacia Centro Histórico",
+        "stops": [
+          {
+            "sequence_order": 1,
+            "name": "La Ceiba",
+            "reference_note": "Redondel La Ceiba, Antiguo Cuscatlán",
+            "coordinates": [-89.2455, 13.6788]
+          },
+          {
+            "sequence_order": 2,
+            "name": "UCA",
+            "reference_note": "Entrada peatonal sobre Autopista Sur",
+            "coordinates": [-89.2358, 13.6808]
+          },
+          {
+            "sequence_order": 3,
+            "name": "Bulevar Los Próceres",
+            "reference_note": "Pasarela frente a gasolinera",
+            "coordinates": [-89.2310, 13.6818]
+          },
+          {
+            "sequence_order": 4,
+            "name": "Estadio Mágico González",
+            "reference_note": "Portón sur sobre 49 Avenida Sur",
+            "coordinates": [-89.2161, 13.6939]
+          },
+          {
+            "sequence_order": 5,
+            "name": "Parque Cuscatlán",
+            "reference_note": "Acera norte sobre Alameda Roosevelt",
+            "coordinates": [-89.2082, 13.6978]
+          },
+          {
+            "sequence_order": 6,
+            "name": "Plaza Morazán",
+            "reference_note": "Costado norte Teatro Nacional",
+            "coordinates": [-89.1904, 13.6987]
+          }
+        ]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-89.2455, 13.6788],
+          [-89.2406, 13.6795],
+          [-89.2358, 13.6808],
+          [-89.2334, 13.6810],
+          [-89.2310, 13.6818],
+          [-89.2254, 13.6852],
+          [-89.2202, 13.6898],
+          [-89.2161, 13.6939],
+          [-89.2120, 13.6962],
+          [-89.2082, 13.6978],
+          [-89.2044, 13.6977],
+          [-89.2002, 13.6979],
+          [-89.1948, 13.6983],
+          [-89.1904, 13.6987]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_code": "29",
+        "route_name": "Mercado Central - Soyapango / Plaza Mundo",
+        "description": "Recorrido oriente-poniente desde Mercado Central hasta Plaza Mundo por Bulevar del Ejército Nacional.",
+        "color_hex": "#B45309",
+        "direction": "outbound",
+        "label": "Hacia Soyapango / Plaza Mundo",
+        "stops": [
+          {
+            "sequence_order": 1,
+            "name": "Mercado Central",
+            "reference_note": "Edificio 10 sobre Calle Arce",
+            "coordinates": [-89.1961, 13.6941]
+          },
+          {
+            "sequence_order": 2,
+            "name": "Reloj de Flores",
+            "reference_note": "Bulevar del Ejército, parada oriente",
+            "coordinates": [-89.1806, 13.6982]
+          },
+          {
+            "sequence_order": 3,
+            "name": "Bulevar del Ejército",
+            "reference_note": "Zona industrial, frente a pasarela",
+            "coordinates": [-89.1645, 13.6968]
+          },
+          {
+            "sequence_order": 4,
+            "name": "Plaza Mundo",
+            "reference_note": "Entrada principal Plaza Mundo Soyapango",
+            "coordinates": [-89.1496, 13.6988]
+          }
+        ]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-89.1961, 13.6941],
+          [-89.1910, 13.6956],
+          [-89.1858, 13.6971],
+          [-89.1806, 13.6982],
+          [-89.1752, 13.6977],
+          [-89.1698, 13.6972],
+          [-89.1645, 13.6968],
+          [-89.1595, 13.6975],
+          [-89.1544, 13.6981],
+          [-89.1496, 13.6988]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_code": "29",
+        "route_name": "Mercado Central - Soyapango / Plaza Mundo",
+        "description": "Recorrido oriente-poniente desde Mercado Central hasta Plaza Mundo por Bulevar del Ejército Nacional.",
+        "color_hex": "#B45309",
+        "direction": "inbound",
+        "label": "Hacia Mercado Central",
+        "stops": [
+          {
+            "sequence_order": 1,
+            "name": "Plaza Mundo",
+            "reference_note": "Entrada principal Plaza Mundo Soyapango",
+            "coordinates": [-89.1496, 13.6988]
+          },
+          {
+            "sequence_order": 2,
+            "name": "Bulevar del Ejército",
+            "reference_note": "Zona industrial, frente a pasarela",
+            "coordinates": [-89.1645, 13.6968]
+          },
+          {
+            "sequence_order": 3,
+            "name": "Reloj de Flores",
+            "reference_note": "Bulevar del Ejército, parada oriente",
+            "coordinates": [-89.1806, 13.6982]
+          },
+          {
+            "sequence_order": 4,
+            "name": "Mercado Central",
+            "reference_note": "Edificio 10 sobre Calle Arce",
+            "coordinates": [-89.1961, 13.6941]
+          }
+        ]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-89.1496, 13.6988],
+          [-89.1546, 13.6979],
+          [-89.1596, 13.6972],
+          [-89.1645, 13.6968],
+          [-89.1700, 13.6970],
+          [-89.1755, 13.6974],
+          [-89.1806, 13.6982],
+          [-89.1860, 13.6968],
+          [-89.1912, 13.6954],
+          [-89.1961, 13.6941]
+        ]
+      }
+    }
+  ]
+}

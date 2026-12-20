@@ -1,0 +1,115 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Catedral Metropolitana",
+        "category": "landmark"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.1914, 13.6982]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Plaza Gerardo Barrios",
+        "category": "plaza"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.1912, 13.6978]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Hospital Nacional Rosales",
+        "category": "hospital"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.2052, 13.6996]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Parque Cuscatlán",
+        "category": "park"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.2082, 13.6972]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Universidad de El Salvador (UES)",
+        "category": "university"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.2030, 13.7166]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Plaza Salvador del Mundo",
+        "category": "plaza"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.2244, 13.7013]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Metrocentro San Salvador",
+        "category": "mall"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.2121, 13.7073]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Estadio Mágico González",
+        "category": "stadium"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.2161, 13.6939]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Mercado Central",
+        "category": "market"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.1961, 13.6941]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "UCA",
+        "category": "university"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-89.2358, 13.6808]
+      }
+    }
+  ]
+}
