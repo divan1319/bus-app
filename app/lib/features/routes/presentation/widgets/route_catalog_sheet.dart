@@ -316,12 +316,16 @@ class _CatalogHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Row(
         children: [
-          Text(
-            'Rutas disponibles',
-            style: theme.textTheme.titleMedium,
+          Expanded(
+            child: Text(
+              'Rutas disponibles',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium,
+            ),
           ),
-          const Spacer(),
-          if (routeCount != null)
+          if (routeCount != null) ...[
+            const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
               decoration: BoxDecoration(
@@ -338,6 +342,7 @@ class _CatalogHeader extends StatelessWidget {
                 ),
               ),
             ),
+          ],
         ],
       ),
     );

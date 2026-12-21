@@ -101,11 +101,15 @@ class _RouteSearchSheetState extends State<RouteSearchSheet> {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          'Buscar ruta',
-                          style: Theme.of(context).textTheme.titleMedium,
+                        Expanded(
+                          child: Text(
+                            'Buscar ruta',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         if (hasAnyInput)
                           TextButton(
                             style: TextButton.styleFrom(
@@ -455,6 +459,7 @@ class _PlaceSuggestionsSection extends StatelessWidget {
                     borderRadius: AppRadii.allSm,
                     onTap: () {
                       HapticFeedback.selectionClick();
+                      FocusScope.of(context).unfocus();
                       context.read<RouteSearchBloc>().add(
                             SearchPlaceSelected(place: place, target: target),
                           );

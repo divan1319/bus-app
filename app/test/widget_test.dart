@@ -19,6 +19,7 @@ import 'package:bus_app_commuter/features/routes/domain/entities/bus_stop.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/place_result.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_search_bundle.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_suggestion.dart';
+import 'package:bus_app_commuter/features/routes/domain/entities/route_transfer_suggestion.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_variant.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_variant_detail.dart';
 import 'package:bus_app_commuter/features/routes/domain/repositories/routes_repository.dart';
@@ -681,6 +682,159 @@ void main() {
       find.text('Origen (13.6695, -89.1921) → ¿A dónde vas?'),
       findsOneWidget,
     );
+  });
+
+  testWidgets(
+      'HomeMapScreen search card does not overflow when keyboard reduces viewport height',
+      (tester) async {
+    final routesRepo = _FakeRoutesRepository();
+    final locationService = _FakeLocationService();
+    final searchBloc = RouteSearchBloc(
+      searchPlaces: SearchPlaces(routesRepo),
+      searchDirectRoutes: SearchDirectRoutes(routesRepo),
+    );
+    addTearDown(searchBloc.close);
+
+    const legA = RouteSuggestion(
+      variantId: 1,
+      routeId: 1,
+      routeCode: '11-b',
+      routeName: 'Santo Tomas - Centro',
+      colorHex: '#6366F1',
+      direction: RouteDirection.outbound,
+      label: 'Santo Tomas - Centro',
+      originWalkMeters: 10,
+      destinationWalkMeters: 334,
+      totalWalkMeters: 344,
+      originFraction: 0.1,
+      destinationFraction: 0.8,
+    );
+    const legB = RouteSuggestion(
+      variantId: 2,
+      routeId: 2,
+      routeCode: '42',
+      routeName: 'Centro - UCA',
+      colorHex: '#3B82F6',
+      direction: RouteDirection.outbound,
+      label: 'Centro - UCA',
+      originWalkMeters: 0,
+      destinationWalkMeters: 66,
+      totalWalkMeters: 66,
+      originFraction: 0.2,
+      destinationFraction: 0.7,
+    );
+    const legC = RouteSuggestion(
+      variantId: 3,
+      routeId: 3,
+      routeCode: '101-A',
+      routeName: 'Centro - Santa Tecla',
+      colorHex: '#10B981',
+      direction: RouteDirection.outbound,
+      label: 'Centro - Santa Tecla',
+      originWalkMeters: 145,
+      destinationWalkMeters: 60,
+      totalWalkMeters: 205,
+      originFraction: 0.3,
+      destinationFraction: 0.9,
+    );
+
+    searchBloc.emit(
+      const RouteSearchState(
+        origin: SearchPoint(
+          label: 'Origen (13.6751, -89.1940)',
+          lat: 13.6751,
+          lng: -89.1940,
+          isFromMap: true,
+        ),
+        destination: SearchPoint(
+          label: 'Parque Cuscatlán',
+          lat: 13.6970,
+          lng: -89.2182,
+        ),
+        originQuery: 'Origen (13.6751, -89.1940)',
+        destinationQuery: 'Parque Cuscatlán',
+        routeStatus: RouteSearchStatus.loaded,
+        suggestions: [legA],
+        transfers: [
+          RouteTransferSuggestion(
+            firstLeg: legA,
+            secondLeg: legB,
+            transferPointName: 'Hospital Rosales',
+            transferPoint: GeoPoint(lat: 13.698, lng: -89.205),
+            originWalkMeters: 10,
+            transferWalkMeters: 0,
+            destinationWalkMeters: 66,
+            totalWalkMeters: 77,
+          ),
+          RouteTransferSuggestion(
+            firstLeg: legA,
+            secondLeg: legC,
+            transferPointName: 'Parque Cuscatlán',
+            transferPoint: GeoPoint(lat: 13.697, lng: -89.218),
+            originWalkMeters: 10,
+            transferWalkMeters: 145,
+            destinationWalkMeters: 60,
+            totalWalkMeters: 215,
+          ),
+        ],
+      ),
+    );
+
+    // Simulate a compact phone with a tall keyboard leaving only ~410px above it.
+    tester.view.physicalSize = const Size(390, 760);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            padding: const EdgeInsets.only(top: 32),
+            viewInsets: const EdgeInsets.only(bottom: 340),
+          ),
+          child: child!,
+        ),
+        home: MultiBlocProvider(
+          providers: [
+            BlocProvider<RoutesCubit>(
+              create: (_) => RoutesCubit(
+                getRoutes: GetRoutes(routesRepo),
+                getVariantDetail: GetVariantDetail(routesRepo),
+              ),
+            ),
+            BlocProvider<RouteSearchBloc>.value(value: searchBloc),
+            BlocProvider<LiveBusesCubit>(
+              create: (_) => LiveBusesCubit(
+                repository: _FakeLiveBusesRepository(),
+              ),
+            ),
+            BlocProvider<TripTrackingBloc>(
+              create: (_) => TripTrackingBloc(
+                locationService: locationService,
+                telemetryRepository: _FakeTelemetryRepository(),
+              ),
+            ),
+          ],
+          child: HomeMapScreen(
+            appConfig: AppConfig.fromEnvironment(),
+            locationService: locationService,
+            tileProvider: _MemoryTileProvider(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    // Open the search card while keyboard viewInsets are active -> zero RenderFlex overflow.
+    await tester.tap(find.text('Origen (13.6751, -89.1940) → Parque Cuscatlán'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rutas sugeridas (1)'), findsOneWidget);
+    expect(find.text('Con 1 transbordo (2)'), findsOneWidget);
   });
 }
 

@@ -481,12 +481,14 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
                 // Top floating search bar, theme switcher, pick banner & live status.
                 SafeArea(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _buildTopSearchArea(context),
+                        Flexible(
+                          child: _buildTopSearchArea(context),
+                        ),
                         const SizedBox(height: 8),
                         _buildMapPickBanner(context),
                         if (!_isSearchOpen) _buildLiveStatusChip(context),
