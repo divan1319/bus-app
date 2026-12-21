@@ -6,6 +6,7 @@ use App\Models\RouteVariant;
 use App\Services\TelemetryMonitorService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -106,9 +107,13 @@ class TelemetryMonitorServiceTest extends TestCase
             $this->assertNull(collect($filtered['buses'])->firstWhere('session_id', $switchedSessionId));
             $this->assertNotNull($redis->zscore($zsetKey, $staleSessionId));
 
-            // Health check succeeds against live Postgres + Redis.
+            // Health check succeeds against live Postgres + Redis + faked Go API /health.
+            Http::fake([
+                '*/health' => Http::response(['status' => 'ok'], 200),
+            ]);
+
             $health = $service->checkHealth();
-            $this->assertSame(['postgres' => true, 'redis' => true], $health);
+            $this->assertSame(['postgres' => true, 'redis' => true, 'go_api' => true], $health);
         } finally {
             $redis->del([$sessionKey, $switchedKey]);
             $redis->zrem($zsetKey, $sessionId, $staleSessionId, $switchedSessionId);
@@ -144,8 +149,175 @@ class TelemetryMonitorServiceTest extends TestCase
         $this->assertSame(0, $snapshot['active_variants']);
         $this->assertSame([], $snapshot['buses']);
 
+        Http::fake([
+            '*/health' => Http::response(['status' => 'degraded'], 503),
+        ]);
+
         $health = $service->checkHealth();
         $this->assertTrue($health['postgres']);
         $this->assertFalse($health['redis']);
+        $this->assertFalse($health['go_api']);
+    }
+
+    public function test_cluster_buses_groups_nearby_matching_pings_and_separates_distinct_buses(): void
+    {
+        $service = new TelemetryMonitorService();
+        $baseTs = CarbonImmutable::now('UTC');
+
+        $rawBuses = [
+            // Cluster A (high confidence: 3 pings within 60 m, heading wraps around 350°/0°/10°).
+            [
+                'session_id' => 'bbbbbbbb-0000-0000-0000-000000000002',
+                'session_short' => 'bbbbbbbb',
+                'variant_id' => 1,
+                'route_code' => '42',
+                'route_name' => 'Ruta 42',
+                'direction' => 'outbound',
+                'label' => 'Hacia Escalón',
+                'color_hex' => '#1D4ED8',
+                'lat' => 13.70000,
+                'lng' => -89.20000,
+                'speed_mps' => 8.0,
+                'speed_kmh' => 28.8,
+                'heading' => 350.0,
+                'updated_at' => $baseTs->subSeconds(8)->toIso8601ZuluString(),
+                'age_seconds' => 8,
+                'ttl_seconds' => 80,
+            ],
+            [
+                'session_id' => 'aaaaaaaa-0000-0000-0000-000000000001',
+                'session_short' => 'aaaaaaaa',
+                'variant_id' => 1,
+                'route_code' => '42',
+                'route_name' => 'Ruta 42',
+                'direction' => 'outbound',
+                'label' => 'Hacia Escalón',
+                'color_hex' => '#1D4ED8',
+                'lat' => 13.70010, // ~11 m north
+                'lng' => -89.20000,
+                'speed_mps' => 9.0,
+                'speed_kmh' => 32.4,
+                'heading' => 10.0,
+                'updated_at' => $baseTs->subSeconds(3)->toIso8601ZuluString(),
+                'age_seconds' => 3,
+                'ttl_seconds' => 115,
+            ],
+            [
+                'session_id' => 'cccccccc-0000-0000-0000-000000000003',
+                'session_short' => 'cccccccc',
+                'variant_id' => 1,
+                'route_code' => '42',
+                'route_name' => 'Ruta 42',
+                'direction' => 'outbound',
+                'label' => 'Hacia Escalón',
+                'color_hex' => '#1D4ED8',
+                'lat' => 13.70005,
+                'lng' => -89.20005,
+                'speed_mps' => 8.5,
+                'speed_kmh' => 30.6,
+                'heading' => 0.0,
+                'updated_at' => $baseTs->subSeconds(5)->toIso8601ZuluString(),
+                'age_seconds' => 5,
+                'ttl_seconds' => 95,
+            ],
+            // Separated by opposite heading (> 45° at >= 1.5 m/s) -> low confidence singleton.
+            [
+                'session_id' => 'dddddddd-0000-0000-0000-000000000004',
+                'session_short' => 'dddddddd',
+                'variant_id' => 1,
+                'route_code' => '42',
+                'route_name' => 'Ruta 42',
+                'direction' => 'outbound',
+                'label' => 'Hacia Escalón',
+                'color_hex' => '#1D4ED8',
+                'lat' => 13.70005,
+                'lng' => -89.20002,
+                'speed_mps' => 8.5,
+                'speed_kmh' => 30.6,
+                'heading' => 180.0,
+                'updated_at' => $baseTs->subSeconds(4)->toIso8601ZuluString(),
+                'age_seconds' => 4,
+                'ttl_seconds' => 100,
+            ],
+            // Separated by speed diff (> 5.0 m/s) -> low confidence singleton.
+            [
+                'session_id' => 'eeeeeeee-0000-0000-0000-000000000005',
+                'session_short' => 'eeeeeeee',
+                'variant_id' => 1,
+                'route_code' => '42',
+                'route_name' => 'Ruta 42',
+                'direction' => 'outbound',
+                'label' => 'Hacia Escalón',
+                'color_hex' => '#1D4ED8',
+                'lat' => 13.70005,
+                'lng' => -89.20002,
+                'speed_mps' => 16.0,
+                'speed_kmh' => 57.6,
+                'heading' => 0.0,
+                'updated_at' => $baseTs->subSeconds(2)->toIso8601ZuluString(),
+                'age_seconds' => 2,
+                'ttl_seconds' => 110,
+            ],
+            // Cluster B (medium confidence: 2 slow pings < 1.5 m/s ignoring heading diff).
+            [
+                'session_id' => 'ffffffff-0000-0000-0000-000000000006',
+                'session_short' => 'ffffffff',
+                'variant_id' => 1,
+                'route_code' => '42',
+                'route_name' => 'Ruta 42',
+                'direction' => 'outbound',
+                'label' => 'Hacia Escalón',
+                'color_hex' => '#1D4ED8',
+                'lat' => 13.70500, // > 500 m away
+                'lng' => -89.20500,
+                'speed_mps' => 0.5,
+                'speed_kmh' => 1.8,
+                'heading' => 20.0,
+                'updated_at' => $baseTs->subSeconds(6)->toIso8601ZuluString(),
+                'age_seconds' => 6,
+                'ttl_seconds' => 90,
+            ],
+            [
+                'session_id' => '11111111-0000-0000-0000-000000000007',
+                'session_short' => '11111111',
+                'variant_id' => 1,
+                'route_code' => '42',
+                'route_name' => 'Ruta 42',
+                'direction' => 'outbound',
+                'label' => 'Hacia Escalón',
+                'color_hex' => '#1D4ED8',
+                'lat' => 13.70505,
+                'lng' => -89.20505,
+                'speed_mps' => 0.8,
+                'speed_kmh' => 2.9,
+                'heading' => 200.0,
+                'updated_at' => $baseTs->subSeconds(4)->toIso8601ZuluString(),
+                'age_seconds' => 4,
+                'ttl_seconds' => 105,
+            ],
+        ];
+
+        $clusters = $service->clusterBuses($rawBuses);
+
+        $this->assertCount(4, $clusters);
+
+        $highCluster = collect($clusters)->firstWhere('bus_id', 'cluster-aaaaaaaa');
+        $this->assertNotNull($highCluster);
+        $this->assertSame(3, $highCluster['report_count']);
+        $this->assertSame('high', $highCluster['confidence']);
+        $this->assertEqualsWithDelta(8.5, $highCluster['speed_mps'], 0.01);
+        $this->assertEqualsWithDelta(0.0, $highCluster['heading'], 0.5);
+        $this->assertSame(3, $highCluster['age_seconds']);
+        $this->assertSame(8, $highCluster['max_age_seconds']);
+        $this->assertSame(80, $highCluster['min_ttl_seconds']);
+        $this->assertSame(115, $highCluster['max_ttl_seconds']);
+
+        $mediumCluster = collect($clusters)->firstWhere('bus_id', 'cluster-11111111');
+        $this->assertNotNull($mediumCluster);
+        $this->assertSame(2, $mediumCluster['report_count']);
+        $this->assertSame('medium', $mediumCluster['confidence']);
+
+        $lowClusters = collect($clusters)->where('confidence', 'low');
+        $this->assertCount(2, $lowClusters);
     }
 }

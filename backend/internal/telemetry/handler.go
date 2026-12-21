@@ -148,6 +148,19 @@ func (h *Handler) writePipelineError(w http.ResponseWriter, p *pipeline.Ping, er
 		return
 	}
 
+	var immErr *pipeline.ImmobileError
+	if errors.As(err, &immErr) {
+		httpapi.WriteJSON(w, http.StatusUnprocessableEntity, ImmobileResponse{
+			Status:            "immobile",
+			StationarySeconds: immErr.StationarySeconds,
+			Error: httpapi.ErrorBody{
+				Code:    httpapi.ErrCodeImmobile,
+				Message: "Session paused due to prolonged immobility",
+			},
+		})
+		return
+	}
+
 	h.logger.Error("telemetry ping failed",
 		"session_id", p.SessionID,
 		"variant_id", p.VariantID,

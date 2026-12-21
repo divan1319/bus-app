@@ -20,10 +20,11 @@ type RouterDeps struct {
 	SearchPlaces    http.HandlerFunc
 	SearchRoutes    http.HandlerFunc
 
-	// Optional Phase 2 hooks.
+	// Optional Phase 2 / Phase 3 hooks.
 	TelemetryPing          http.HandlerFunc
 	DeleteTelemetrySession http.HandlerFunc
 	RouteStream            http.HandlerFunc
+	RouteBuses             http.HandlerFunc
 	RegisterExtra          func(mux *http.ServeMux)
 }
 
@@ -56,6 +57,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 	}
 	if deps.RouteStream != nil {
 		mux.HandleFunc("GET /api/v1/routes/{variantId}/stream", deps.RouteStream)
+	}
+	if deps.RouteBuses != nil {
+		mux.HandleFunc("GET /api/v1/routes/{variantId}/buses", deps.RouteBuses)
 	}
 	if deps.RegisterExtra != nil {
 		deps.RegisterExtra(mux)

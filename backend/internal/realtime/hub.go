@@ -20,12 +20,13 @@ const (
 // ErrHubClosed is returned when subscribing to a Hub that has been closed.
 var ErrHubClosed = errors.New("realtime hub is closed")
 
-// HubConfig tunes Hub watcher intervals, buffers, and timeouts.
+// HubConfig tunes Hub watcher intervals, buffers, clustering, and timeouts.
 type HubConfig struct {
 	SweepInterval time.Duration
 	BufferSize    int
 	ReadTimeout   time.Duration
 	RetryDelay    time.Duration
+	Clusterer     Clusterer
 	Logger        *slog.Logger
 	Now           func() time.Time
 }
@@ -120,7 +121,7 @@ func (h *Hub) Subscribe(ctx context.Context, variantID int64) (<-chan StreamEven
 		unsubscribe()
 		return nil, StreamEvent{}, func() {}, fmt.Errorf("load initial snapshot for variant %d: %w", variantID, err)
 	}
-	buses = nonNilBuses(buses)
+	buses = h.processBuses(buses)
 	fp := busesFingerprint(buses)
 
 	h.mu.Lock()
@@ -140,6 +141,23 @@ func (h *Hub) Subscribe(ctx context.Context, variantID int64) (<-chan StreamEven
 	}
 
 	return ch, initial, unsubscribe, nil
+}
+
+// Snapshot returns the current (clustered) active bus positions payload for variantID.
+func (h *Hub) Snapshot(ctx context.Context, variantID int64) (PositionsPayload, error) {
+	readCtx, cancel := context.WithTimeout(ctx, h.cfg.ReadTimeout)
+	defer cancel()
+
+	buses, err := h.reader.ListActiveByVariant(readCtx, variantID)
+	if err != nil {
+		return PositionsPayload{}, fmt.Errorf("load snapshot for variant %d: %w", variantID, err)
+	}
+	buses = h.processBuses(buses)
+	return PositionsPayload{
+		VariantID: variantID,
+		ServerTS:  h.cfg.Now().UTC().Format(time.RFC3339),
+		Buses:     buses,
+	}, nil
 }
 
 // ActiveVariants returns the number of variants that currently have at least one subscriber.
@@ -286,7 +304,7 @@ func (h *Hub) refreshAndBroadcast(ctx context.Context, variantID int64, room *va
 		}
 		return
 	}
-	buses = nonNilBuses(buses)
+	buses = h.processBuses(buses)
 	fp := busesFingerprint(buses)
 
 	h.mu.Lock()
@@ -319,6 +337,26 @@ func (h *Hub) refreshAndBroadcast(ctx context.Context, variantID int64, room *va
 		}
 	}
 	h.mu.Unlock()
+}
+
+func (h *Hub) processBuses(buses []BusPosition) []BusPosition {
+	if h.cfg.Clusterer != nil {
+		return nonNilBuses(h.cfg.Clusterer.Cluster(buses))
+	}
+	if len(buses) == 0 {
+		return []BusPosition{}
+	}
+	out := make([]BusPosition, len(buses))
+	for i, b := range buses {
+		if b.ReportCount < 1 {
+			b.ReportCount = 1
+		}
+		if b.Confidence == "" {
+			b.Confidence = ConfidenceForCount(b.ReportCount)
+		}
+		out[i] = b
+	}
+	return out
 }
 
 func nonNilBuses(buses []BusPosition) []BusPosition {

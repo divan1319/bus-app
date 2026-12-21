@@ -295,26 +295,38 @@
                     const color = bus.color_hex || '#1D4ED8';
                     const heading = Number.isFinite(Number(bus.heading)) ? Number(bus.heading) : 0;
                     const code = this.escapeHtml(String(bus.route_code || '?'));
+                    const reports = Number(bus.report_count || 0);
+                    const countBadge = reports > 1
+                        ? `<span style="background:rgba(15,23,42,0.45);border-radius:9999px;padding:0 4px;font-size:10px;">×${reports}</span>`
+                        : '';
                     return window.L.divIcon({
                         className: '',
                         html: `<div class="ba-live-bus-pin" style="background:${color};">
                             <span>${code}</span>
+                            ${countBadge}
                             <span style="display:inline-block;transform:rotate(${heading}deg);font-size:11px;line-height:1;">▲</span>
                         </div>`,
-                        iconSize: [54, 24],
-                        iconAnchor: [27, 12],
+                        iconSize: [reports > 1 ? 72 : 54, 24],
+                        iconAnchor: [reports > 1 ? 36 : 27, 12],
                     });
                 },
 
                 buildBusPopup(bus) {
                     const dir = this.directions[bus.direction] || bus.direction || '—';
+                    const idLabel = this.escapeHtml(String(bus.bus_short || bus.session_short || ''));
+                    const confidenceMap = { high: 'Alta', medium: 'Media', low: 'Baja' };
+                    const hasCluster = typeof bus.report_count === 'number' && bus.report_count > 0;
+                    const confidenceHtml = hasCluster
+                        ? `<div><strong>Confianza:</strong> ${this.escapeHtml(confidenceMap[bus.confidence] || 'Baja')} (${Number(bus.report_count)} ${Number(bus.report_count) === 1 ? 'reporte' : 'reportes'})</div>`
+                        : '';
                     return `
-                        <div style="font-size:12px;line-height:1.45;min-width:170px;">
+                        <div style="font-size:12px;line-height:1.45;min-width:185px;">
                             <div style="font-weight:700;margin-bottom:4px;">
                                 Ruta ${this.escapeHtml(String(bus.route_code || '?'))} · ${this.escapeHtml(String(dir))}
                             </div>
                             <div style="opacity:0.85;margin-bottom:4px;">${this.escapeHtml(String(bus.label || bus.route_name || ''))}</div>
-                            <div><strong>Sesión:</strong> <code>${this.escapeHtml(String(bus.session_short || ''))}</code></div>
+                            <div><strong>${hasCluster ? 'Unidad' : 'Sesión'}:</strong> <code>${idLabel}</code></div>
+                            ${confidenceHtml}
                             <div><strong>Velocidad:</strong> ${Number(bus.speed_kmh || 0).toFixed(1)} km/h</div>
                             <div><strong>Rumbo:</strong> ${Number(bus.heading || 0).toFixed(0)}°</div>
                             <div><strong>Señal:</strong> hace ${Number(bus.age_seconds || 0)}s (TTL ${Number(bus.ttl_seconds || 0)}s)</div>
@@ -330,7 +342,7 @@
                     const activeIds = new Set();
 
                     for (const bus of buses) {
-                        const sid = String(bus.session_id || '');
+                        const sid = String(bus.bus_id || bus.session_id || '');
                         const lat = Number(bus.lat);
                         const lng = Number(bus.lng);
                         if (!sid || !Number.isFinite(lat) || !Number.isFinite(lng)) {
@@ -420,6 +432,17 @@
 @endonce
 
 <x-filament-panels::page>
+    @php
+        $displayedBuses = $this->activeBuses();
+        $isClustered = $viewMode === 'clustered';
+        $virtualCount = (int) ($snapshot['total_virtual_buses'] ?? count($snapshot['virtual_buses'] ?? $snapshot['buses']));
+        $rawCount = (int) ($snapshot['total_active_buses'] ?? count($snapshot['buses']));
+        $confidenceMeta = [
+            'high' => ['label' => 'Alta', 'color' => 'success'],
+            'medium' => ['label' => 'Media', 'color' => 'warning'],
+            'low' => ['label' => 'Baja', 'color' => 'gray'],
+        ];
+    @endphp
     <div wire:poll.5s="refreshSnapshot" class="ba-live-stack">
         {{-- Controls & Health Status Bar --}}
         <x-filament::section>
@@ -437,6 +460,19 @@
                         @foreach ($variantOptions as $variantId => $variantLabel)
                             <option value="{{ $variantId }}">{{ $variantLabel }}</option>
                         @endforeach
+                    </select>
+
+                    <label for="live-view-mode" style="font-size: 0.8125rem; font-weight: 600;">
+                        Vista:
+                    </label>
+                    <select
+                        id="live-view-mode"
+                        wire:model.live="viewMode"
+                        class="ba-live-select"
+                        style="min-width: 220px;"
+                    >
+                        <option value="clustered">Buses virtuales (clustering)</option>
+                        <option value="raw">Sesiones crudas</option>
                     </select>
 
                     <x-filament::button
@@ -459,8 +495,12 @@
                         Redis: {{ $health['redis'] ? 'Conectado' : 'Sin conexión' }}
                     </x-filament::badge>
 
+                    <x-filament::badge :color="($health['go_api'] ?? false) ? 'success' : 'danger'">
+                        API Go: {{ ($health['go_api'] ?? false) ? 'Activa' : 'Sin conexión' }}
+                    </x-filament::badge>
+
                     <x-filament::badge color="primary">
-                        Buses en vivo: {{ $snapshot['total_active_buses'] }}
+                        Buses virtuales: {{ $virtualCount }} ({{ $rawCount }} sesiones)
                     </x-filament::badge>
 
                     @if ($lastRefreshedAt !== '')
@@ -503,7 +543,7 @@
                     tileAttribution: @js($tileAttribution),
                     polylines: @js($routePolylines),
                     directions: @js($directions),
-                    initialBuses: @js($snapshot['buses']),
+                    initialBuses: @js($displayedBuses),
                     selectedVariantId: @js($this->resolvedVariantId()),
                 })"
                 style="display: flex; flex-direction: column; gap: 0.75rem;"
@@ -525,16 +565,18 @@
             </div>
         </x-filament::section>
 
-        {{-- Ephemeral Telemetry Sessions Table --}}
+        {{-- Ephemeral Telemetry Table --}}
         <x-filament::section
-            heading="Sesiones Efímeras Activas"
-            description="Solo lectura desde Redis. Los identificadores de sesión se muestran truncados por privacidad."
+            :heading="$isClustered ? 'Buses Virtuales (Clustering)' : 'Sesiones Efímeras Activas'"
+            :description="$isClustered
+                ? 'Agrupación en tiempo real usando los mismos umbrales del backend Go (60 m, 45°, 5.0 m/s).'
+                : 'Solo lectura desde Redis. Los identificadores de sesión se muestran truncados por privacidad.'"
         >
             @if (! $snapshot['redis_available'])
                 <div class="ba-live-empty">
                     Telemetría pausada mientras Redis esté sin conexión.
                 </div>
-            @elseif (count($snapshot['buses']) === 0)
+            @elseif (count($displayedBuses) === 0)
                 <div class="ba-live-empty">
                     No hay buses transmitiendo telemetría en este momento{{ $this->resolvedVariantId() !== null ? ' para la variante seleccionada' : '' }}.
                 </div>
@@ -543,8 +585,12 @@
                     <table class="ba-live-table">
                         <thead>
                             <tr>
-                                <th>Sesión</th>
+                                <th>{{ $isClustered ? 'Unidad' : 'Sesión' }}</th>
                                 <th>Ruta y sentido</th>
+                                @if ($isClustered)
+                                    <th>Confianza</th>
+                                    <th>Reportes</th>
+                                @endif
                                 <th>Velocidad</th>
                                 <th>Rumbo</th>
                                 <th>Última señal</th>
@@ -552,17 +598,22 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach ($snapshot['buses'] as $bus)
+                            @foreach ($displayedBuses as $bus)
                                 @php
                                     $directionLabel = $directions[$bus['direction']] ?? $bus['direction'];
+                                    $rowId = (string) ($bus['bus_id'] ?? $bus['session_id'] ?? '');
+                                    $rowShort = (string) ($bus['bus_short'] ?? $bus['session_short'] ?? '');
+                                    $confKey = (string) ($bus['confidence'] ?? 'low');
+                                    $confInfo = $confidenceMeta[$confKey] ?? $confidenceMeta['low'];
+                                    $reportCount = (int) ($bus['report_count'] ?? 1);
                                 @endphp
                                 <tr
                                     class="ba-live-row-clickable"
-                                    x-on:click="$dispatch('live-bus-focus', { sessionId: @js($bus['session_id']) })"
+                                    x-on:click="$dispatch('live-bus-focus', { sessionId: @js($rowId) })"
                                     title="Centrar en el mapa"
                                 >
                                     <td class="ba-live-mono">
-                                        {{ $bus['session_short'] }}
+                                        {{ $rowShort }}
                                     </td>
                                     <td>
                                         <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;">
@@ -578,6 +629,14 @@
                                             <span>{{ $bus['label'] ?: $bus['route_name'] }}</span>
                                         </div>
                                     </td>
+                                    @if ($isClustered)
+                                        <td>
+                                            <x-filament::badge :color="$confInfo['color']">
+                                                {{ $confInfo['label'] }}
+                                            </x-filament::badge>
+                                        </td>
+                                        <td class="ba-live-mono">{{ $reportCount }}</td>
+                                    @endif
                                     <td>{{ number_format((float) $bus['speed_kmh'], 1) }} km/h</td>
                                     <td>{{ number_format((float) $bus['heading'], 0) }}°</td>
                                     <td>hace {{ (int) $bus['age_seconds'] }}s</td>

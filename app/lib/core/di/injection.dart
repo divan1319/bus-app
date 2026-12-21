@@ -1,5 +1,3 @@
-import 'package:get_it/get_it.dart';
-
 import '../../features/live_map/data/repositories/live_buses_repository_impl.dart';
 import '../../features/live_map/domain/repositories/live_buses_repository.dart';
 import '../../features/live_map/presentation/bloc/live_buses_cubit.dart';
@@ -9,11 +7,16 @@ import '../../features/routes/domain/usecases/get_routes.dart';
 import '../../features/routes/domain/usecases/get_variant_detail.dart';
 import '../../features/routes/domain/usecases/search_direct_routes.dart';
 import '../../features/routes/domain/usecases/search_places.dart';
+import '../../features/routes/domain/usecases/search_routes.dart';
 import '../../features/routes/presentation/bloc/route_search_bloc.dart';
 import '../../features/routes/presentation/bloc/routes_cubit.dart';
 import '../../features/trip_tracking/data/repositories/telemetry_repository_impl.dart';
+import '../../features/trip_tracking/data/services/flutter_background_tracking_service.dart';
 import '../../features/trip_tracking/domain/repositories/telemetry_repository.dart';
+import '../../features/trip_tracking/domain/services/background_tracking_service.dart';
 import '../../features/trip_tracking/presentation/bloc/trip_tracking_bloc.dart';
+import 'package:get_it/get_it.dart';
+
 import '../config/app_config.dart';
 import '../location/geolocator_location_service.dart';
 import '../location/location_service.dart';
@@ -52,6 +55,11 @@ void configureCoreDependencies({AppConfig? config}) {
       () => const GeolocatorLocationService(),
     );
   }
+  if (!sl.isRegistered<BackgroundTrackingService>()) {
+    sl.registerLazySingleton<BackgroundTrackingService>(
+      () => FlutterBackgroundTrackingService(),
+    );
+  }
 }
 
 /// Registers feature repositories, use cases, and BLoC/Cubit factories.
@@ -81,6 +89,11 @@ void configureFeatureDependencies() {
       () => SearchDirectRoutes(sl<RoutesRepository>()),
     );
   }
+  if (!sl.isRegistered<SearchRoutes>()) {
+    sl.registerLazySingleton<SearchRoutes>(
+      () => SearchRoutes(sl<RoutesRepository>()),
+    );
+  }
   if (!sl.isRegistered<LiveBusesRepository>()) {
     sl.registerLazySingleton<LiveBusesRepository>(
       () => LiveBusesRepositoryImpl(sl<SseClient>()),
@@ -105,6 +118,7 @@ void configureFeatureDependencies() {
       () => RouteSearchBloc(
         searchPlaces: sl<SearchPlaces>(),
         searchDirectRoutes: sl<SearchDirectRoutes>(),
+        searchRoutes: sl<SearchRoutes>(),
       ),
     );
   }
@@ -118,6 +132,8 @@ void configureFeatureDependencies() {
       () => TripTrackingBloc(
         locationService: sl<LocationService>(),
         telemetryRepository: sl<TelemetryRepository>(),
+        backgroundTrackingService: sl<BackgroundTrackingService>(),
+        apiBaseUrl: sl<AppConfig>().apiBaseUrl,
       ),
     );
   }

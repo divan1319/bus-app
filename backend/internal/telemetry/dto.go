@@ -31,6 +31,13 @@ type OffRouteResponse struct {
 	Error          httpapi.ErrorBody `json:"error"`
 }
 
+// ImmobileResponse is the 422 Unprocessable Entity JSON body when a session is paused due to prolonged immobility.
+type ImmobileResponse struct {
+	Status            string            `json:"status"`
+	StationarySeconds int               `json:"stationary_seconds"`
+	Error             httpapi.ErrorBody `json:"error"`
+}
+
 // RateLimitedResponse is the 429 Too Many Requests JSON body when a session pings too frequently.
 type RateLimitedResponse struct {
 	Status            string            `json:"status"`

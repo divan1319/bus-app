@@ -28,6 +28,12 @@
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Necesitamos tu ubicación mientras usas la app para mostrarte rutas cercanas y compartir tu viaje de forma anónima, sin guardar tu identidad ni historial.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Necesitamos tu ubicación en segundo plano únicamente mientras tienes un viaje anónimo activo, para mantener actualizado el recorrido aunque bloquees la pantalla. No guardamos tu identidad ni tu historial.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

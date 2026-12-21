@@ -79,18 +79,34 @@ func main() {
 
 	sessionTTL := time.Duration(cfg.SessionTTLSeconds) * time.Second
 	pingMinInterval := time.Duration(cfg.PingMinIntervalSeconds) * time.Second
+	immobilityMax := time.Duration(cfg.ImmobilityMaxSeconds) * time.Second
+	anchorTTL := immobilityMax + 60*time.Second
+	if sessionTTL > anchorTTL {
+		anchorTTL = sessionTTL
+	}
 
 	routesHandler := routes.NewHandler(
 		routes.NewService(routes.NewPostgresRepository(pool)),
 		logger,
 	)
-	searchHandler := search.NewHandler(
-		search.NewService(
-			search.NewPostgresPlacesRepository(pool),
-			search.NewDirectRouteFinder(pool),
-		),
-		logger,
-	)
+	searchService := search.NewService(
+		search.NewPostgresPlacesRepository(pool),
+		search.NewDirectRouteFinder(pool),
+	).WithTransferFinder(search.NewPostGISTransferFinder(pool, cfg.TransferMaxWalkMeters))
+	if cfg.PhotonBaseURL != "" {
+		photonGeocoder := search.NewCachedPhotonGeocoder(
+			search.PhotonConfig{
+				BaseURL:  cfg.PhotonBaseURL,
+				CacheTTL: time.Duration(cfg.PhotonCacheTTLSeconds) * time.Second,
+				BiasLat:  cfg.PhotonBiasLat,
+				BiasLng:  cfg.PhotonBiasLng,
+				Logger:   logger,
+			},
+			search.NewRedisPhotonCache(redisClient),
+		)
+		searchService.WithExternalGeocoder(photonGeocoder)
+	}
+	searchHandler := search.NewHandler(searchService, logger)
 
 	telemetryRepo := telemetry.NewRedisRepository(redisClient, sessionTTL)
 	corridorRepo := telemetry.NewCorridorRepository(pool)
@@ -98,15 +114,22 @@ func main() {
 		pipeline.NewValidateStage(),
 		pipeline.NewRateLimitStage(telemetryRepo, pingMinInterval),
 		pipeline.NewCorridorStage(corridorRepo, cfg.CorridorMaxMeters),
+		pipeline.NewImmobilityStage(telemetryRepo, telemetryRepo, immobilityMax, cfg.ImmobilityMinMoveMeters, anchorTTL),
 		pipeline.NewStoreStage(telemetryRepo, sessionTTL),
 	)
 	telemetryHandler := telemetry.NewHandler(telemetryPipe, telemetryRepo, cfg.SessionTTLSeconds, logger)
 
+	clusterer := realtime.NewProximityClusterer(
+		cfg.ClusterMaxDistanceMeters,
+		cfg.ClusterMaxHeadingDiffDegrees,
+		cfg.ClusterMaxSpeedDiffMPS,
+	)
 	realtimeHub := realtime.NewHub(
 		positionReaderAdapter{repo: telemetryRepo},
 		realtime.NewRedisPubSubSource(redisClient),
 		realtime.HubConfig{
 			SweepInterval: 5 * time.Second,
+			Clusterer:     clusterer,
 			Logger:        logger,
 		},
 	)
@@ -131,6 +154,7 @@ func main() {
 		TelemetryPing:          telemetryHandler.HandlePing,
 		DeleteTelemetrySession: telemetryHandler.HandleDeleteSession,
 		RouteStream:            sseHandler.HandleStream,
+		RouteBuses:             sseHandler.HandleSnapshot,
 	})
 
 	server := &http.Server{
@@ -147,6 +171,11 @@ func main() {
 			"corridor_max_meters", cfg.CorridorMaxMeters,
 			"ping_min_interval_seconds", cfg.PingMinIntervalSeconds,
 			"session_ttl_seconds", cfg.SessionTTLSeconds,
+			"immobility_max_seconds", cfg.ImmobilityMaxSeconds,
+			"immobility_min_move_meters", cfg.ImmobilityMinMoveMeters,
+			"cluster_max_distance_meters", cfg.ClusterMaxDistanceMeters,
+			"transfer_max_walk_meters", cfg.TransferMaxWalkMeters,
+			"photon_enabled", cfg.PhotonBaseURL != "",
 		)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err

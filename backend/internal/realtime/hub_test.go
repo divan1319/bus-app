@@ -492,3 +492,69 @@ func TestSSEHandlerValidationAndStreaming(t *testing.T) {
 		}
 	})
 }
+
+func TestSnapshotHandlerWithClustering(t *testing.T) {
+	reader := newFakePositionReader()
+	ps := newFakePubSub()
+	hub := realtime.NewHub(reader, ps, realtime.HubConfig{
+		SweepInterval: time.Hour,
+		Clusterer:     realtime.NewProximityClusterer(60, 45, 5),
+		Logger:        discardLogger(),
+	})
+	defer hub.Close()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	reader.set(1, []realtime.BusPosition{
+		{SessionID: "550e8400-1111", Lat: 13.69850, Lng: -89.22400, Speed: 8.0, Heading: 270, UpdatedAt: now},
+		{SessionID: "660e8400-2222", Lat: 13.69855, Lng: -89.22405, Speed: 8.5, Heading: 275, UpdatedAt: now.Add(2 * time.Second)},
+		{SessionID: "770e8400-3333", Lat: 13.69852, Lng: -89.22402, Speed: 8.2, Heading: 268, UpdatedAt: now.Add(3 * time.Second)},
+		{SessionID: "solo-bus-0001", Lat: 13.70500, Lng: -89.21000, Speed: 6.0, Heading: 90, UpdatedAt: now},
+	})
+
+	checker := fakeVariantChecker{exists: map[int64]bool{1: true}}
+	sse := realtime.NewSSEHandler(hub, checker, 15*time.Second, discardLogger())
+	router := httpapi.NewRouter(httpapi.RouterDeps{
+		Logger:     discardLogger(),
+		RouteBuses: sse.HandleSnapshot,
+	})
+
+	t.Run("invalid variantId returns 400", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/routes/bad/buses", nil)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("missing variant returns 404", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/routes/999/buses", nil)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404, got %d", rec.Code)
+		}
+	})
+
+	t.Run("returns clustered buses with report_count and confidence", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/routes/1/buses", nil)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var payload realtime.PositionsPayload
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode snapshot: %v", err)
+		}
+		if payload.VariantID != 1 || payload.ServerTS == "" || len(payload.Buses) != 2 {
+			t.Fatalf("expected 2 buses (1 cluster + 1 solo), got %+v", payload)
+		}
+		if payload.Buses[0].SessionID != "cluster-550e8400" || payload.Buses[0].ReportCount != 3 || payload.Buses[0].Confidence != "high" {
+			t.Fatalf("unexpected cluster bus: %+v", payload.Buses[0])
+		}
+		if payload.Buses[1].SessionID != "solo-bus-0001" || payload.Buses[1].ReportCount != 1 || payload.Buses[1].Confidence != "low" {
+			t.Fatalf("unexpected solo bus: %+v", payload.Buses[1])
+		}
+	})
+}

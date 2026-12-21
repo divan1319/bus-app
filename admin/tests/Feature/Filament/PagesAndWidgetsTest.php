@@ -225,7 +225,9 @@ class PagesAndWidgetsTest extends TestCase
         $this->assertFileExists($routesPath);
 
         $db = DB::connection('transit');
+        $pgsql = DB::connection('pgsql');
         $db->beginTransaction();
+        $pgsql->beginTransaction();
 
         try {
             // 1. Import POIs via pasted GeoJSON.
@@ -300,6 +302,7 @@ class PagesAndWidgetsTest extends TestCase
                 ->assertNotified('Contenido GeoJSON requerido');
         } finally {
             $db->rollBack();
+            $pgsql->rollBack();
         }
     }
 
@@ -364,10 +367,24 @@ class PagesAndWidgetsTest extends TestCase
             'ttl_seconds' => 88,
         ];
 
+        $virtualBusPayload = [
+            ...$busPayload,
+            'bus_id' => 'cluster-9a1b2c3d',
+            'bus_short' => 'c-9a1b2c',
+            'session_id' => 'cluster-9a1b2c3d',
+            'session_short' => 'c-9a1b2c',
+            'report_count' => 3,
+            'confidence' => 'high',
+            'max_age_seconds' => 7,
+            'min_ttl_seconds' => 80,
+            'max_ttl_seconds' => 88,
+        ];
+
         $mockTelemetry = Mockery::mock(TelemetryMonitorService::class);
         $mockTelemetry->shouldReceive('checkHealth')->andReturn([
             'postgres' => true,
             'redis' => true,
+            'go_api' => true,
         ]);
         $mockTelemetry->shouldReceive('getSnapshot')
             ->with(null)
@@ -375,8 +392,10 @@ class PagesAndWidgetsTest extends TestCase
                 'redis_available' => true,
                 'error' => null,
                 'total_active_buses' => 1,
+                'total_virtual_buses' => 1,
                 'active_variants' => 1,
                 'buses' => [$busPayload],
+                'virtual_buses' => [$virtualBusPayload],
             ]);
         $mockTelemetry->shouldReceive('getSnapshot')
             ->with($variantId)
@@ -384,8 +403,10 @@ class PagesAndWidgetsTest extends TestCase
                 'redis_available' => true,
                 'error' => null,
                 'total_active_buses' => 1,
+                'total_virtual_buses' => 1,
                 'active_variants' => 1,
                 'buses' => [$busPayload],
+                'virtual_buses' => [$virtualBusPayload],
             ]);
         $this->app->instance(TelemetryMonitorService::class, $mockTelemetry);
 
@@ -393,13 +414,21 @@ class PagesAndWidgetsTest extends TestCase
             ->assertOk()
             ->assertSee('PostgreSQL: Conectado')
             ->assertSee('Redis: Conectado')
-            ->assertSee('9a1b2c3d')
+            ->assertSee('API Go: Activa')
+            ->assertSee('c-9a1b2c')
+            ->assertSee('Alta')
             ->assertSee('30.6 km/h')
             ->assertSee('180°')
             ->assertSee('hace 5s')
             ->assertSee('88s')
             ->call('refreshSnapshot')
             ->assertDispatched('live-buses-updated')
+            ->set('viewMode', 'raw')
+            ->assertSee('9a1b2c3d')
+            ->assertDispatched('live-buses-updated', viewMode: 'raw')
+            ->set('viewMode', 'clustered')
+            ->assertSee('c-9a1b2c')
+            ->assertDispatched('live-buses-updated', viewMode: 'clustered')
             ->set('selectedVariantId', (string) $variantId)
             ->assertDispatched('live-buses-updated', selectedVariantId: $variantId);
     }
@@ -412,13 +441,16 @@ class PagesAndWidgetsTest extends TestCase
         $offlineTelemetry->shouldReceive('checkHealth')->andReturn([
             'postgres' => true,
             'redis' => false,
+            'go_api' => false,
         ]);
         $offlineTelemetry->shouldReceive('getSnapshot')->andReturn([
             'redis_available' => false,
             'error' => 'Redis connection refused',
             'total_active_buses' => 0,
+            'total_virtual_buses' => 0,
             'active_variants' => 0,
             'buses' => [],
+            'virtual_buses' => [],
         ]);
         $this->app->instance(TelemetryMonitorService::class, $offlineTelemetry);
 
@@ -426,6 +458,7 @@ class PagesAndWidgetsTest extends TestCase
             ->assertOk()
             ->assertSee('PostgreSQL: Conectado')
             ->assertSee('Redis: Sin conexión')
+            ->assertSee('API Go: Sin conexión')
             ->assertSee('Redis de telemetría no disponible')
             ->assertSee('Redis connection refused');
     }

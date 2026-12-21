@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Enums\AdminRole;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 
@@ -19,6 +20,7 @@ class AdminUserSeeder extends Seeder
             ['email' => $email],
             [
                 'name' => 'Administrador',
+                'role' => AdminRole::SuperAdmin,
                 'password' => $password,
                 'email_verified_at' => now(),
             ],

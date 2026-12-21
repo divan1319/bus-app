@@ -43,6 +43,7 @@ class TripTrackingBar extends StatelessWidget {
                 TripActive() => _buildActive(context, bloc, state),
                 TripRequestingPermission() => _buildRequesting(context),
                 TripPausedOffRoute() => _buildOffRoute(context, bloc, state),
+                TripPausedImmobile() => _buildImmobile(context, bloc, state),
                 TripError() => _buildError(context, bloc, state),
                 TripIdle() || TripStopped() => _buildIdle(context, bloc, state),
               },
@@ -137,8 +138,10 @@ class TripTrackingBar extends StatelessWidget {
         Container(
           width: 10,
           height: 10,
-          decoration: const BoxDecoration(
-            color: Color(0xFF16A34A),
+          decoration: BoxDecoration(
+            color: state.isReconnecting
+                ? const Color(0xFFF59E0B)
+                : const Color(0xFF16A34A),
             shape: BoxShape.circle,
           ),
         ),
@@ -163,6 +166,38 @@ class TripTrackingBar extends StatelessWidget {
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
+              if (state.backgroundActive)
+                Text(
+                  'Activo también con pantalla bloqueada',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              if (state.isReconnecting)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFF59E0B)),
+                    ),
+                    child: Text(
+                      'Sin red · reintentando (#${state.reconnectAttempt})',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -234,6 +269,69 @@ class TripTrackingBar extends StatelessWidget {
                       onPressed: () =>
                           bloc.add(TripStartRequested(state.variantId)),
                       child: const Text('Reintentar'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImmobile(
+    BuildContext context,
+    TripTrackingBloc bloc,
+    TripPausedImmobile state,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF3C7),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF59E0B)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.pause_circle_outline_rounded,
+            color: Color(0xFFB45309),
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Viaje pausado por inmovilidad',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: Color(0xFF78350F),
+                  ),
+                ),
+                Text(
+                  'No detectamos movimiento durante ${state.stationarySeconds} s. Tu sesión anónima se detuvo.',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => bloc.add(const TripResetRequested()),
+                      child: const Text('Cerrar'),
+                    ),
+                    FilledButton.tonal(
+                      onPressed: () =>
+                          bloc.add(TripStartRequested(state.variantId)),
+                      child: const Text('Reanudar'),
                     ),
                   ],
                 ),

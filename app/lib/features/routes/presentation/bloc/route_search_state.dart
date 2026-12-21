@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 
 import '../../domain/entities/place_result.dart';
 import '../../domain/entities/route_suggestion.dart';
+import '../../domain/entities/route_transfer_suggestion.dart';
 
 enum SearchTarget { origin, destination }
 
@@ -41,6 +42,7 @@ class RouteSearchState extends Equatable {
     this.placeErrorMessage,
     this.routeStatus = RouteSearchStatus.idle,
     this.suggestions = const [],
+    this.transfers = const [],
     this.routeErrorMessage,
   });
 
@@ -55,6 +57,7 @@ class RouteSearchState extends Equatable {
   final String? placeErrorMessage;
   final RouteSearchStatus routeStatus;
   final List<RouteSuggestion> suggestions;
+  final List<RouteTransferSuggestion> transfers;
   final String? routeErrorMessage;
 
   bool get hasBothPoints => origin != null && destination != null;
@@ -75,6 +78,7 @@ class RouteSearchState extends Equatable {
     bool clearPlaceErrorMessage = false,
     RouteSearchStatus? routeStatus,
     List<RouteSuggestion>? suggestions,
+    List<RouteTransferSuggestion>? transfers,
     String? routeErrorMessage,
     bool clearRouteErrorMessage = false,
   }) {
@@ -93,6 +97,7 @@ class RouteSearchState extends Equatable {
           : (placeErrorMessage ?? this.placeErrorMessage),
       routeStatus: routeStatus ?? this.routeStatus,
       suggestions: suggestions ?? this.suggestions,
+      transfers: transfers ?? this.transfers,
       routeErrorMessage: clearRouteErrorMessage
           ? null
           : (routeErrorMessage ?? this.routeErrorMessage),
@@ -112,6 +117,7 @@ class RouteSearchState extends Equatable {
         placeErrorMessage,
         routeStatus,
         suggestions,
+        transfers,
         routeErrorMessage,
       ];
 }

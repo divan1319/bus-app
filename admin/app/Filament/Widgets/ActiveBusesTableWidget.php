@@ -30,12 +30,15 @@ class ActiveBusesTableWidget extends Widget
     protected function getViewData(): array
     {
         $snapshot = app(TelemetryMonitorService::class)->getSnapshot();
-        $buses = is_array($snapshot['buses'] ?? null) ? $snapshot['buses'] : [];
+        $buses = is_array($snapshot['virtual_buses'] ?? null)
+            ? $snapshot['virtual_buses']
+            : (is_array($snapshot['buses'] ?? null) ? $snapshot['buses'] : []);
 
         return [
             'snapshot' => $snapshot,
             'visibleBuses' => array_slice($buses, 0, 10),
             'totalBuses' => count($buses),
+            'totalRawSessions' => (int) ($snapshot['total_active_buses'] ?? count($buses)),
             'directions' => config('transit.directions', [
                 'outbound' => 'Ida',
                 'inbound' => 'Vuelta',

@@ -75,6 +75,8 @@ class _LiveBusesLayerState extends State<LiveBusesLayer> {
             label: widget.routeLabel,
             headingDegrees: bus.heading,
             freshnessSeconds: freshnessSeconds,
+            reportCount: bus.reportCount,
+            confidence: bus.confidence.score,
           );
         }).toList(growable: false);
 

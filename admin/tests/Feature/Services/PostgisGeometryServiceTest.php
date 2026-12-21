@@ -18,7 +18,17 @@ class PostgisGeometryServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        DB::connection('pgsql')->beginTransaction();
         $this->service = app(PostgisGeometryService::class);
+    }
+
+    protected function tearDown(): void
+    {
+        while (DB::connection('pgsql')->transactionLevel() > 0) {
+            DB::connection('pgsql')->rollBack();
+        }
+
+        parent::tearDown();
     }
 
     public function test_point_to_ewkb_preserves_srid_4326_and_lng_lat_order(): void

@@ -14,7 +14,17 @@ class GeoJsonTransitServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        DB::connection('pgsql')->beginTransaction();
         $this->service = app(GeoJsonTransitService::class);
+    }
+
+    protected function tearDown(): void
+    {
+        while (DB::connection('pgsql')->transactionLevel() > 0) {
+            DB::connection('pgsql')->rollBack();
+        }
+
+        parent::tearDown();
     }
 
     public function test_idempotent_routes_import_and_export_round_trip(): void

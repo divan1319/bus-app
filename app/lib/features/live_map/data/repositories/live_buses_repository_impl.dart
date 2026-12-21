@@ -59,6 +59,12 @@ class LiveBusesRepositoryImpl implements LiveBusesRepository {
         final updatedAt = updatedAtRaw is String
             ? (DateTime.tryParse(updatedAtRaw) ?? DateTime.now().toUtc())
             : DateTime.now().toUtc();
+        final rawReportCount = _toInt(item['report_count']) ?? 1;
+        final reportCount = rawReportCount < 1 ? 1 : rawReportCount;
+        final confidence = BusConfidence.fromWire(
+          item['confidence'] as String?,
+          reportCount: reportCount,
+        );
 
         buses.add(
           LiveBus(
@@ -68,6 +74,8 @@ class LiveBusesRepositoryImpl implements LiveBusesRepository {
             speed: speed,
             heading: heading,
             updatedAt: updatedAt,
+            reportCount: reportCount,
+            confidence: confidence,
           ),
         );
       }
@@ -87,6 +95,19 @@ class LiveBusesRepositoryImpl implements LiveBusesRepository {
     if (value is String) {
       final d = double.tryParse(value);
       return (d != null && d.isFinite) ? d : null;
+    }
+    return null;
+  }
+
+  static int? _toInt(dynamic value) {
+    if (value is int) {
+      return value;
+    }
+    if (value is num) {
+      return value.round();
+    }
+    if (value is String) {
+      return int.tryParse(value);
     }
     return null;
   }

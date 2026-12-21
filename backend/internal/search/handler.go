@@ -40,7 +40,7 @@ func (h *Handler) SearchPlaces(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, toSearchPlacesResponse(places))
 }
 
-// SearchRoutes handles GET /api/v1/search/routes?origLat=&origLng=&destLat=&destLng=&radiusMeters=600
+// SearchRoutes handles GET /api/v1/search/routes?origLat=&origLng=&destLat=&destLng=&radiusMeters=600&includeTransfers=true
 func (h *Handler) SearchRoutes(w http.ResponseWriter, r *http.Request) {
 	qp := r.URL.Query()
 
@@ -75,12 +75,23 @@ func (h *Handler) SearchRoutes(w http.ResponseWriter, r *http.Request) {
 		radius = parsed
 	}
 
-	results, err := h.service.SearchRoutes(r.Context(), RouteSearchQuery{
-		OrigLat:      origLat,
-		OrigLng:      origLng,
-		DestLat:      destLat,
-		DestLng:      destLng,
-		RadiusMeters: radius,
+	includeTransfers := true
+	if rawInclude := qp.Get("includeTransfers"); rawInclude != "" {
+		parsed, err := strconv.ParseBool(rawInclude)
+		if err != nil {
+			httpapi.WriteError(w, http.StatusBadRequest, httpapi.ErrCodeValidation, "includeTransfers must be a boolean")
+			return
+		}
+		includeTransfers = parsed
+	}
+
+	results, transfers, err := h.service.SearchRoutesWithTransfers(r.Context(), RouteSearchQuery{
+		OrigLat:          origLat,
+		OrigLng:          origLng,
+		DestLat:          destLat,
+		DestLng:          destLng,
+		RadiusMeters:     radius,
+		IncludeTransfers: includeTransfers,
 	})
 	if err != nil {
 		if errors.Is(err, ErrInvalidInput) {
@@ -92,7 +103,7 @@ func (h *Handler) SearchRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, toSearchRoutesResponse(results))
+	httpapi.WriteJSON(w, http.StatusOK, toSearchRoutesResponse(results, transfers))
 }
 
 func parseRequiredFloat(raw, name string) (float64, error) {

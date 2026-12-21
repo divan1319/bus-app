@@ -52,6 +52,11 @@ func RateLimitKey(sessionID string) string {
 	return "telemetry:ratelimit:" + sessionID
 }
 
+// AnchorKey returns the Redis key storing a session's immobility anchor JSON.
+func AnchorKey(sessionID string) string {
+	return "telemetry:anchor:" + sessionID
+}
+
 // VariantChannel returns the Redis Pub/Sub channel notifying subscribers of variant updates.
 func VariantChannel(variantID int64) string {
 	return fmt.Sprintf("pubsub:variant:%d", variantID)

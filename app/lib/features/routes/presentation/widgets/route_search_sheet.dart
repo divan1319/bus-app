@@ -2,6 +2,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/entities/route_suggestion.dart';
+import '../../domain/entities/route_transfer_suggestion.dart';
 import '../../domain/entities/route_variant.dart';
 import '../bloc/route_search_bloc.dart';
 import '../utils/route_color_utils.dart';
@@ -368,11 +369,11 @@ class _RouteSuggestionsSection extends StatelessWidget {
           ),
         );
       case RouteSearchStatus.loaded:
-        if (state.suggestions.isEmpty) {
+        if (state.suggestions.isEmpty && state.transfers.isEmpty) {
           return const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
             child: Text(
-              'No encontramos rutas directas cerca de ambos puntos (600 m).',
+              'No encontramos rutas directas ni con transbordo cerca de ambos puntos (600 m).',
               style: TextStyle(fontSize: 12),
             ),
           );
@@ -380,22 +381,43 @@ class _RouteSuggestionsSection extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Rutas sugeridas (${state.suggestions.length})',
-              style: Theme.of(context)
-                  .textTheme
-                  .labelLarge
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 6),
-            for (final suggestion in state.suggestions)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: _SuggestionTile(
-                  suggestion: suggestion,
-                  onTap: () => onSelect(suggestion),
-                ),
+            if (state.suggestions.isNotEmpty) ...[
+              Text(
+                'Rutas sugeridas (${state.suggestions.length})',
+                style: Theme.of(context)
+                    .textTheme
+                    .labelLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
+              const SizedBox(height: 6),
+              for (final suggestion in state.suggestions)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: _SuggestionTile(
+                    suggestion: suggestion,
+                    onTap: () => onSelect(suggestion),
+                  ),
+                ),
+            ],
+            if (state.transfers.isNotEmpty) ...[
+              if (state.suggestions.isNotEmpty) const SizedBox(height: 6),
+              Text(
+                'Con 1 transbordo (${state.transfers.length})',
+                style: Theme.of(context)
+                    .textTheme
+                    .labelLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              for (final transfer in state.transfers)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _TransferSuggestionCard(
+                    transfer: transfer,
+                    onSelectLeg: onSelect,
+                  ),
+                ),
+            ],
           ],
         );
     }
@@ -476,6 +498,168 @@ class _SuggestionTile extends StatelessWidget {
                     : Icons.arrow_forward_rounded,
                 size: 16,
                 color: dirColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TransferSuggestionCard extends StatelessWidget {
+  const _TransferSuggestionCard({
+    required this.transfer,
+    required this.onSelectLeg,
+  });
+
+  final RouteTransferSuggestion transfer;
+  final ValueChanged<RouteSuggestion> onSelectLeg;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final firstColor = RouteColorUtils.colorForDirection(
+      transfer.firstLeg.colorHex,
+      transfer.firstLeg.direction,
+    );
+    final secondColor = RouteColorUtils.colorForDirection(
+      transfer.secondLeg.colorHex,
+      transfer.secondLeg.direction,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.transfer_within_a_station_rounded,
+                      size: 13,
+                      color: colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '1 transbordo en ${transfer.transferPointName}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: colorScheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${transfer.totalWalkMeters.round()} m',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _LegChip(
+                leg: transfer.firstLeg,
+                color: firstColor,
+                stepLabel: '1°',
+                onTap: () => onSelectLeg(transfer.firstLeg),
+              ),
+              Icon(
+                Icons.arrow_forward_rounded,
+                size: 14,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              _LegChip(
+                leg: transfer.secondLeg,
+                color: secondColor,
+                stepLabel: '2°',
+                onTap: () => onSelectLeg(transfer.secondLeg),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Caminata: ${transfer.originWalkMeters.round()} m + '
+            '${transfer.transferWalkMeters.round()} m transbordo + '
+            '${transfer.destinationWalkMeters.round()} m destino',
+            style: TextStyle(
+              fontSize: 11,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LegChip extends StatelessWidget {
+  const _LegChip({
+    required this.leg,
+    required this.color,
+    required this.stepLabel,
+    required this.onTap,
+  });
+
+  final RouteSuggestion leg;
+  final Color color;
+  final String stepLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: color,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$stepLabel ${leg.routeCode}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                leg.direction.displayLabel,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ],
           ),

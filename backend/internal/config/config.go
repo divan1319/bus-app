@@ -12,16 +12,26 @@ import (
 
 // Config holds runtime configuration for the API server and CLI tools.
 type Config struct {
-	Port                   string
-	DatabaseURL            string
-	RedisAddr              string
-	RedisPassword          string
-	RedisDB                int
-	LogLevel               string
-	PingMinIntervalSeconds int
-	CorridorMaxMeters      float64
-	SessionTTLSeconds      int
-	CORSAllowedOrigins     []string
+	Port                         string
+	DatabaseURL                  string
+	RedisAddr                    string
+	RedisPassword                string
+	RedisDB                      int
+	LogLevel                     string
+	PingMinIntervalSeconds       int
+	CorridorMaxMeters            float64
+	SessionTTLSeconds            int
+	CORSAllowedOrigins           []string
+	ImmobilityMaxSeconds         int
+	ImmobilityMinMoveMeters      float64
+	ClusterMaxDistanceMeters     float64
+	ClusterMaxHeadingDiffDegrees float64
+	ClusterMaxSpeedDiffMPS       float64
+	PhotonBaseURL                string
+	PhotonCacheTTLSeconds        int
+	PhotonBiasLat                float64
+	PhotonBiasLng                float64
+	TransferMaxWalkMeters        float64
 }
 
 // Load reads an optional .env file from the current directory and loads
@@ -78,17 +88,92 @@ func LoadWithEnvFile(envPath string) (Config, error) {
 		origins = []string{"*"}
 	}
 
+	immobilityMaxSeconds, err := getEnvInt("IMMOBILITY_MAX_SECONDS", 180)
+	if err != nil {
+		return Config{}, err
+	}
+	if immobilityMaxSeconds <= 0 {
+		return Config{}, fmt.Errorf("IMMOBILITY_MAX_SECONDS must be > 0, got %d", immobilityMaxSeconds)
+	}
+
+	immobilityMinMoveMeters, err := getEnvFloat("IMMOBILITY_MIN_MOVE_METERS", 25.0)
+	if err != nil {
+		return Config{}, err
+	}
+	if immobilityMinMoveMeters <= 0 {
+		return Config{}, fmt.Errorf("IMMOBILITY_MIN_MOVE_METERS must be > 0, got %v", immobilityMinMoveMeters)
+	}
+
+	clusterMaxDistanceMeters, err := getEnvFloat("CLUSTER_MAX_DISTANCE_METERS", 60.0)
+	if err != nil {
+		return Config{}, err
+	}
+	if clusterMaxDistanceMeters <= 0 {
+		return Config{}, fmt.Errorf("CLUSTER_MAX_DISTANCE_METERS must be > 0, got %v", clusterMaxDistanceMeters)
+	}
+
+	clusterMaxHeadingDiffDegrees, err := getEnvFloat("CLUSTER_MAX_HEADING_DIFF_DEGREES", 45.0)
+	if err != nil {
+		return Config{}, err
+	}
+	if clusterMaxHeadingDiffDegrees <= 0 || clusterMaxHeadingDiffDegrees > 180 {
+		return Config{}, fmt.Errorf("CLUSTER_MAX_HEADING_DIFF_DEGREES must be in (0, 180], got %v", clusterMaxHeadingDiffDegrees)
+	}
+
+	clusterMaxSpeedDiffMPS, err := getEnvFloat("CLUSTER_MAX_SPEED_DIFF_MPS", 5.0)
+	if err != nil {
+		return Config{}, err
+	}
+	if clusterMaxSpeedDiffMPS <= 0 {
+		return Config{}, fmt.Errorf("CLUSTER_MAX_SPEED_DIFF_MPS must be > 0, got %v", clusterMaxSpeedDiffMPS)
+	}
+
+	photonCacheTTLSeconds, err := getEnvInt("PHOTON_CACHE_TTL_SECONDS", 3600)
+	if err != nil {
+		return Config{}, err
+	}
+	if photonCacheTTLSeconds <= 0 {
+		return Config{}, fmt.Errorf("PHOTON_CACHE_TTL_SECONDS must be > 0, got %d", photonCacheTTLSeconds)
+	}
+
+	photonBiasLat, err := getEnvFloat("PHOTON_BIAS_LAT", 13.6929)
+	if err != nil {
+		return Config{}, err
+	}
+	photonBiasLng, err := getEnvFloat("PHOTON_BIAS_LNG", -89.2182)
+	if err != nil {
+		return Config{}, err
+	}
+
+	transferMaxWalkMeters, err := getEnvFloat("TRANSFER_MAX_WALK_METERS", 350.0)
+	if err != nil {
+		return Config{}, err
+	}
+	if transferMaxWalkMeters <= 0 {
+		return Config{}, fmt.Errorf("TRANSFER_MAX_WALK_METERS must be > 0, got %v", transferMaxWalkMeters)
+	}
+
 	return Config{
-		Port:                   getEnvString("PORT", "8080"),
-		DatabaseURL:            getEnvString("DATABASE_URL", "postgres://busapp:busapp@localhost:5433/busapp?sslmode=disable"),
-		RedisAddr:              getEnvString("REDIS_ADDR", "localhost:6379"),
-		RedisPassword:          getEnvString("REDIS_PASSWORD", ""),
-		RedisDB:                redisDB,
-		LogLevel:               getEnvString("LOG_LEVEL", "info"),
-		PingMinIntervalSeconds: pingMinInterval,
-		CorridorMaxMeters:      corridorMaxMeters,
-		SessionTTLSeconds:      sessionTTL,
-		CORSAllowedOrigins:     origins,
+		Port:                         getEnvString("PORT", "8080"),
+		DatabaseURL:                  getEnvString("DATABASE_URL", "postgres://busapp:busapp@localhost:5433/busapp?sslmode=disable"),
+		RedisAddr:                    getEnvString("REDIS_ADDR", "localhost:6379"),
+		RedisPassword:                getEnvString("REDIS_PASSWORD", ""),
+		RedisDB:                      redisDB,
+		LogLevel:                     getEnvString("LOG_LEVEL", "info"),
+		PingMinIntervalSeconds:       pingMinInterval,
+		CorridorMaxMeters:            corridorMaxMeters,
+		SessionTTLSeconds:            sessionTTL,
+		CORSAllowedOrigins:           origins,
+		ImmobilityMaxSeconds:         immobilityMaxSeconds,
+		ImmobilityMinMoveMeters:      immobilityMinMoveMeters,
+		ClusterMaxDistanceMeters:     clusterMaxDistanceMeters,
+		ClusterMaxHeadingDiffDegrees: clusterMaxHeadingDiffDegrees,
+		ClusterMaxSpeedDiffMPS:       clusterMaxSpeedDiffMPS,
+		PhotonBaseURL:                getEnvString("PHOTON_BASE_URL", ""),
+		PhotonCacheTTLSeconds:        photonCacheTTLSeconds,
+		PhotonBiasLat:                photonBiasLat,
+		PhotonBiasLng:                photonBiasLng,
+		TransferMaxWalkMeters:        transferMaxWalkMeters,
 	}, nil
 }
 

@@ -24,6 +24,9 @@ final class TripActive extends TripTrackingState {
     this.lastPingAt,
     this.isSending = false,
     this.rateLimited = false,
+    this.isReconnecting = false,
+    this.reconnectAttempt = 0,
+    this.backgroundActive = false,
   });
 
   final String sessionId;
@@ -32,12 +35,18 @@ final class TripActive extends TripTrackingState {
   final int pingsSent;
   final bool isSending;
   final bool rateLimited;
+  final bool isReconnecting;
+  final int reconnectAttempt;
+  final bool backgroundActive;
 
   TripActive copyWith({
     DateTime? lastPingAt,
     int? pingsSent,
     bool? isSending,
     bool? rateLimited,
+    bool? isReconnecting,
+    int? reconnectAttempt,
+    bool? backgroundActive,
   }) {
     return TripActive(
       sessionId: sessionId,
@@ -46,6 +55,9 @@ final class TripActive extends TripTrackingState {
       pingsSent: pingsSent ?? this.pingsSent,
       isSending: isSending ?? this.isSending,
       rateLimited: rateLimited ?? this.rateLimited,
+      isReconnecting: isReconnecting ?? this.isReconnecting,
+      reconnectAttempt: reconnectAttempt ?? this.reconnectAttempt,
+      backgroundActive: backgroundActive ?? this.backgroundActive,
     );
   }
 
@@ -57,6 +69,9 @@ final class TripActive extends TripTrackingState {
         pingsSent,
         isSending,
         rateLimited,
+        isReconnecting,
+        reconnectAttempt,
+        backgroundActive,
       ];
 }
 
@@ -71,6 +86,19 @@ final class TripPausedOffRoute extends TripTrackingState {
 
   @override
   List<Object?> get props => [variantId, distanceMeters];
+}
+
+final class TripPausedImmobile extends TripTrackingState {
+  const TripPausedImmobile({
+    required this.variantId,
+    required this.stationarySeconds,
+  });
+
+  final int variantId;
+  final int stationarySeconds;
+
+  @override
+  List<Object?> get props => [variantId, stationarySeconds];
 }
 
 final class TripStopped extends TripTrackingState {

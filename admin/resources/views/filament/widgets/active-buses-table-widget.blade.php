@@ -93,7 +93,7 @@
                     Buses en Vivo
                 </h2>
                 <p style="font-size: 0.8125rem; opacity: 0.72; margin: 0.125rem 0 0 0;">
-                    Sesiones efímeras activas desde Redis (actualización cada 10s).
+                    Buses virtuales agrupados desde Redis ({{ $totalRawSessions ?? $totalBuses }} sesión(es) activa(s) · cada 10s).
                 </p>
             </div>
 
@@ -127,8 +127,9 @@
                 <table class="ba-wi-table">
                     <thead>
                         <tr>
-                            <th>Sesión</th>
+                            <th>Unidad</th>
                             <th>Ruta y sentido</th>
+                            <th>Confianza</th>
                             <th>Velocidad</th>
                             <th>Rumbo</th>
                             <th>Última señal</th>
@@ -136,12 +137,22 @@
                         </tr>
                     </thead>
                     <tbody>
+                        @php
+                            $confidenceMeta = [
+                                'high' => ['label' => 'Alta', 'color' => 'success'],
+                                'medium' => ['label' => 'Media', 'color' => 'warning'],
+                                'low' => ['label' => 'Baja', 'color' => 'gray'],
+                            ];
+                        @endphp
                         @foreach ($visibleBuses as $bus)
                             @php
                                 $directionLabel = $directions[$bus['direction']] ?? $bus['direction'];
+                                $confKey = (string) ($bus['confidence'] ?? 'low');
+                                $confInfo = $confidenceMeta[$confKey] ?? $confidenceMeta['low'];
+                                $reportCount = (int) ($bus['report_count'] ?? 1);
                             @endphp
                             <tr>
-                                <td class="ba-wi-mono">{{ $bus['session_short'] }}</td>
+                                <td class="ba-wi-mono">{{ $bus['bus_short'] ?? $bus['session_short'] }}</td>
                                 <td>
                                     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem;">
                                         <span
@@ -155,6 +166,11 @@
                                         </x-filament::badge>
                                         <span>{{ $bus['label'] ?: $bus['route_name'] }}</span>
                                     </div>
+                                </td>
+                                <td>
+                                    <x-filament::badge :color="$confInfo['color']">
+                                        {{ $confInfo['label'] }} ({{ $reportCount }})
+                                    </x-filament::badge>
                                 </td>
                                 <td>{{ number_format((float) $bus['speed_kmh'], 1) }} km/h</td>
                                 <td>{{ number_format((float) $bus['heading'], 0) }}°</td>

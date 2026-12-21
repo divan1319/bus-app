@@ -11,6 +11,7 @@ class GeoJsonTransitService
 {
     public function __construct(
         private readonly PostgisGeometryService $geometry,
+        private readonly ?AuditLogger $auditLogger = null,
     ) {}
 
     /**
@@ -23,7 +24,7 @@ class GeoJsonTransitService
     {
         $collection = $this->decodeFeatureCollection($json, 'rutas');
 
-        return DB::connection('transit')->transaction(function () use ($collection): array {
+        $summary = DB::connection('transit')->transaction(function () use ($collection): array {
             $db = DB::connection('transit');
 
             $routeIds = [];
@@ -207,6 +208,16 @@ class GeoJsonTransitService
                 'variant_stops' => $variantStopsCount,
             ];
         });
+
+        ($this->auditLogger ?? app(AuditLogger::class))->record(
+            action: 'geojson_imported',
+            entityType: 'geojson',
+            entityId: 'routes',
+            entityLabel: 'Importación GeoJSON de rutas',
+            changes: $summary,
+        );
+
+        return $summary;
     }
 
     /**
@@ -218,7 +229,7 @@ class GeoJsonTransitService
     {
         $collection = $this->decodeFeatureCollection($json, 'puntos de interés');
 
-        return DB::connection('transit')->transaction(function () use ($collection): array {
+        $summary = DB::connection('transit')->transaction(function () use ($collection): array {
             $db = DB::connection('transit');
             $poiIds = [];
 
@@ -272,6 +283,16 @@ class GeoJsonTransitService
                 'pois' => count($poiIds),
             ];
         });
+
+        ($this->auditLogger ?? app(AuditLogger::class))->record(
+            action: 'geojson_imported',
+            entityType: 'geojson',
+            entityId: 'pois',
+            entityLabel: 'Importación GeoJSON de puntos de interés',
+            changes: $summary,
+        );
+
+        return $summary;
     }
 
     /**

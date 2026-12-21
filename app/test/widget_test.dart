@@ -13,6 +13,7 @@ import 'package:bus_app_commuter/features/live_map/presentation/bloc/live_buses_
 import 'package:bus_app_commuter/features/live_map/presentation/screens/home_map_screen.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/bus_route.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/place_result.dart';
+import 'package:bus_app_commuter/features/routes/domain/entities/route_search_bundle.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_suggestion.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_variant.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_variant_detail.dart';
@@ -29,6 +30,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Minimal 1x1 transparent PNG used so map widget tests never hit the network.
@@ -115,6 +117,17 @@ class _FakeRoutesRepository implements RoutesRepository {
     double radiusMeters = 600,
   }) async =>
       const Success([]);
+
+  @override
+  Future<Result<RouteSearchBundle>> searchRoutes({
+    required double origLat,
+    required double origLng,
+    required double destLat,
+    required double destLng,
+    double radiusMeters = 600,
+    bool includeTransfers = true,
+  }) async =>
+      const Success(RouteSearchBundle());
 }
 
 class _FakeLiveBusesRepository implements LiveBusesRepository {
@@ -247,8 +260,95 @@ void main() {
     expect(find.text('hace 12 s'), findsOneWidget);
   });
 
+  testWidgets('FlutterMapLiveBusLayer renders Alta, Media, and Baja confidence badges',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: FlutterMap(
+            options: MapOptions(
+              initialCenter: LatLng(
+                AppConfig.sanSalvadorLat,
+                AppConfig.sanSalvadorLng,
+              ),
+              initialZoom: 14,
+            ),
+            children: [
+              FlutterMapLiveBusLayer(
+                markers: [
+                  LiveBusMarker(
+                    id: 'bus-high',
+                    position: GeoPoint(
+                      lat: AppConfig.sanSalvadorLat,
+                      lng: AppConfig.sanSalvadorLng,
+                    ),
+                    color: Color(0xFF1D4ED8),
+                    label: '42',
+                    reportCount: 3,
+                    confidence: 1.0,
+                    freshnessSeconds: 5,
+                  ),
+                  LiveBusMarker(
+                    id: 'bus-med',
+                    position: GeoPoint(
+                      lat: AppConfig.sanSalvadorLat + 0.002,
+                      lng: AppConfig.sanSalvadorLng + 0.002,
+                    ),
+                    color: Color(0xFF0F766E),
+                    label: '101',
+                    reportCount: 2,
+                    confidence: 0.66,
+                  ),
+                  LiveBusMarker(
+                    id: 'bus-low',
+                    position: GeoPoint(
+                      lat: AppConfig.sanSalvadorLat - 0.002,
+                      lng: AppConfig.sanSalvadorLng - 0.002,
+                    ),
+                    color: Color(0xFF6D28D9),
+                    label: '52',
+                    reportCount: 1,
+                    confidence: 0.33,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Alta · 3'), findsOneWidget);
+    expect(find.text('Media · 2'), findsOneWidget);
+    expect(find.text('Baja · 1'), findsOneWidget);
+  });
+
   group('ApiClient.mapDioException', () {
     RequestOptions options() => RequestOptions(path: '/api/v1/telemetry/ping');
+
+    test('maps 422 immobile envelope to ImmobileFailure', () {
+      final err = DioException(
+        requestOptions: options(),
+        type: DioExceptionType.badResponse,
+        response: Response<dynamic>(
+          requestOptions: options(),
+          statusCode: 422,
+          data: <String, dynamic>{
+            'status': 'immobile',
+            'stationary_seconds': 185,
+            'error': <String, dynamic>{
+              'code': 'immobile',
+              'message': 'Session paused due to prolonged immobility',
+            },
+          },
+        ),
+      );
+
+      final failure = ApiClient.mapDioException(err);
+      expect(failure, isA<ImmobileFailure>());
+      expect((failure as ImmobileFailure).stationarySeconds, 185);
+    });
 
     test('maps 422 off_route envelope to OffRouteFailure', () {
       final err = DioException(

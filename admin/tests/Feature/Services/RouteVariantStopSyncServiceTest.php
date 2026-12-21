@@ -20,8 +20,18 @@ class RouteVariantStopSyncServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        DB::connection('pgsql')->beginTransaction();
         $this->geometry = app(PostgisGeometryService::class);
         $this->syncService = app(RouteVariantStopSyncService::class);
+    }
+
+    protected function tearDown(): void
+    {
+        while (DB::connection('pgsql')->transactionLevel() > 0) {
+            DB::connection('pgsql')->rollBack();
+        }
+
+        parent::tearDown();
     }
 
     public function test_sync_replaces_ordered_stops_and_returns_repeater_assignments(): void

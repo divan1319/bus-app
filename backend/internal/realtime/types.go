@@ -5,14 +5,16 @@ import (
 	"time"
 )
 
-// BusPosition matches the per-bus JSON schema emitted over SSE.
+// BusPosition matches the per-bus JSON schema emitted over SSE and REST snapshots.
 type BusPosition struct {
-	SessionID string    `json:"session_id"`
-	Lat       float64   `json:"lat"`
-	Lng       float64   `json:"lng"`
-	Speed     float64   `json:"speed"`
-	Heading   float64   `json:"heading"`
-	UpdatedAt time.Time `json:"updated_at"`
+	SessionID   string    `json:"session_id"`
+	Lat         float64   `json:"lat"`
+	Lng         float64   `json:"lng"`
+	Speed       float64   `json:"speed"`
+	Heading     float64   `json:"heading"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	ReportCount int       `json:"report_count"`
+	Confidence  string    `json:"confidence"`
 }
 
 // PositionsPayload is the JSON data body for SSE "snapshot" and "positions" events.

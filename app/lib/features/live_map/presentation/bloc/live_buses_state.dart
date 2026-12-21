@@ -2,7 +2,7 @@ import 'package:equatable/equatable.dart';
 
 import '../../domain/entities/live_bus.dart';
 
-enum LiveBusesStatus { idle, connecting, live, error }
+enum LiveBusesStatus { idle, connecting, live, reconnecting, error }
 
 class LiveBusesState extends Equatable {
   const LiveBusesState({
@@ -11,6 +11,7 @@ class LiveBusesState extends Equatable {
     this.buses = const [],
     this.lastEventAt,
     this.errorMessage,
+    this.reconnectAttempt = 0,
   });
 
   final LiveBusesStatus status;
@@ -18,6 +19,7 @@ class LiveBusesState extends Equatable {
   final List<LiveBus> buses;
   final DateTime? lastEventAt;
   final String? errorMessage;
+  final int reconnectAttempt;
 
   @override
   List<Object?> get props => [
@@ -26,5 +28,6 @@ class LiveBusesState extends Equatable {
         buses,
         lastEventAt,
         errorMessage,
+        reconnectAttempt,
       ];
 }

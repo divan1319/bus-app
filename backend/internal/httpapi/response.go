@@ -11,6 +11,7 @@ const (
 	ErrCodeNotFound    = "not_found"
 	ErrCodeRateLimited = "rate_limited"
 	ErrCodeOffRoute    = "off_route"
+	ErrCodeImmobile    = "immobile"
 	ErrCodeInternal    = "internal_error"
 )
 

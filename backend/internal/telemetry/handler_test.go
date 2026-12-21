@@ -47,13 +47,15 @@ func (s *stubDeleter) DeleteSession(_ context.Context, sessionID string) error {
 	return nil
 }
 
-func newTestRouter(rl pipeline.RateLimiter, corr pipeline.CorridorChecker, del *stubDeleter) http.Handler {
-	pipe := pipeline.New(
+func newTestRouterWithStages(rl pipeline.RateLimiter, corr pipeline.CorridorChecker, del *stubDeleter, extra ...pipeline.Stage) http.Handler {
+	stages := []pipeline.Stage{
 		pipeline.NewValidateStage(),
 		pipeline.NewRateLimitStage(rl, 10*time.Second),
 		pipeline.NewCorridorStage(corr, 100),
-		pipeline.NewStoreStage(stubStore{}, 120*time.Second),
-	)
+	}
+	stages = append(stages, extra...)
+	stages = append(stages, pipeline.NewStoreStage(stubStore{}, 120*time.Second))
+	pipe := pipeline.New(stages...)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := telemetry.NewHandler(pipe, del, 120, logger)
 	return httpapi.NewRouter(httpapi.RouterDeps{
@@ -61,6 +63,16 @@ func newTestRouter(rl pipeline.RateLimiter, corr pipeline.CorridorChecker, del *
 		TelemetryPing:          h.HandlePing,
 		DeleteTelemetrySession: h.HandleDeleteSession,
 	})
+}
+
+func newTestRouter(rl pipeline.RateLimiter, corr pipeline.CorridorChecker, del *stubDeleter) http.Handler {
+	return newTestRouterWithStages(rl, corr, del)
+}
+
+type stubImmobileStage struct{}
+
+func (stubImmobileStage) Process(_ context.Context, _ *pipeline.Ping) error {
+	return &pipeline.ImmobileError{StationarySeconds: 185, DistanceMeters: 4.2}
 }
 
 func TestHandlePingContract(t *testing.T) {
@@ -99,6 +111,24 @@ func TestHandlePingContract(t *testing.T) {
 		}
 		if resp.Status != "off_route" || resp.DistanceMeters != 185.4 || resp.Error.Code != httpapi.ErrCodeOffRoute {
 			t.Fatalf("unexpected 422 payload: %+v", resp)
+		}
+	})
+
+	t.Run("422 immobile", func(t *testing.T) {
+		r := newTestRouterWithStages(stubRateLimiter{allowed: true}, stubCorridor{dist: 10, exists: true}, &stubDeleter{}, stubImmobileStage{})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/telemetry/ping", bytes.NewBufferString(validBody))
+		r.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp telemetry.ImmobileResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if resp.Status != "immobile" || resp.StationarySeconds != 185 || resp.Error.Code != httpapi.ErrCodeImmobile || resp.Error.Message != "Session paused due to prolonged immobility" {
+			t.Fatalf("unexpected 422 immobile payload: %+v", resp)
 		}
 	})
 

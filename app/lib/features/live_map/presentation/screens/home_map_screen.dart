@@ -344,7 +344,8 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
                       ),
                 ),
               ),
-              if (searchState.suggestions.isNotEmpty)
+              if (searchState.suggestions.isNotEmpty ||
+                  searchState.transfers.isNotEmpty)
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -353,7 +354,7 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
-                    '${searchState.suggestions.length}',
+                    '${searchState.suggestions.length + searchState.transfers.length}',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -442,6 +443,13 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
               state.buses.isNotEmpty
                   ? '${state.buses.length} ${state.buses.length == 1 ? 'bus' : 'buses'} en vivo'
                   : 'Sin buses reportando aún',
+            ),
+          LiveBusesStatus.reconnecting => (
+              Icons.sync_problem_rounded,
+              const Color(0xFFF59E0B),
+              state.reconnectAttempt > 0
+                  ? 'Reconectando (#${state.reconnectAttempt})…'
+                  : 'Reconectando en vivo…',
             ),
           LiveBusesStatus.error => (
               Icons.wifi_off_rounded,

@@ -7,6 +7,7 @@ import '../../../../core/map/map_models.dart';
 import '../../domain/entities/place_result.dart';
 import '../../domain/usecases/search_direct_routes.dart';
 import '../../domain/usecases/search_places.dart';
+import '../../domain/usecases/search_routes.dart';
 import 'route_search_state.dart';
 
 export 'route_search_state.dart';
@@ -99,6 +100,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
   RouteSearchBloc({
     required this._searchPlaces,
     required this._searchDirectRoutes,
+    this._searchRoutes,
     this.debounceDuration = const Duration(milliseconds: 450),
   }) : super(const RouteSearchState()) {
     on<SearchQueryChanged>(_onQueryChanged);
@@ -113,6 +115,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
 
   final SearchPlaces _searchPlaces;
   final SearchDirectRoutes _searchDirectRoutes;
+  final SearchRoutes? _searchRoutes;
   final Duration debounceDuration;
 
   Timer? _debounceTimer;
@@ -134,6 +137,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
             clearOrigin: true,
             routeStatus: RouteSearchStatus.idle,
             suggestions: const [],
+            transfers: const [],
             clearRouteErrorMessage: true,
           )
         : state.copyWith(
@@ -142,6 +146,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
             clearDestination: true,
             routeStatus: RouteSearchStatus.idle,
             suggestions: const [],
+            transfers: const [],
             clearRouteErrorMessage: true,
           );
 
@@ -323,6 +328,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
         next.copyWith(
           routeStatus: RouteSearchStatus.idle,
           suggestions: const [],
+          transfers: const [],
           clearRouteErrorMessage: true,
         ),
       );
@@ -347,6 +353,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
           placeResults: const [],
           routeStatus: RouteSearchStatus.idle,
           suggestions: const [],
+          transfers: const [],
           clearRouteErrorMessage: true,
         ),
       );
@@ -360,6 +367,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
           placeResults: const [],
           routeStatus: RouteSearchStatus.idle,
           suggestions: const [],
+          transfers: const [],
           clearRouteErrorMessage: true,
         ),
       );
@@ -389,6 +397,41 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
       ),
     );
 
+    final searchRoutes = _searchRoutes;
+    if (searchRoutes != null) {
+      final result = await searchRoutes(
+        origLat: origin.lat,
+        origLng: origin.lng,
+        destLat: destination.lat,
+        destLng: destination.lng,
+      );
+      if (isClosed || token != _routeRequestToken) return;
+
+      result.fold(
+        onFailure: (failure) {
+          emit(
+            state.copyWith(
+              routeStatus: RouteSearchStatus.error,
+              routeErrorMessage: failure.message,
+              suggestions: const [],
+              transfers: const [],
+            ),
+          );
+        },
+        onSuccess: (bundle) {
+          emit(
+            state.copyWith(
+              routeStatus: RouteSearchStatus.loaded,
+              suggestions: bundle.direct,
+              transfers: bundle.transfers,
+              clearRouteErrorMessage: true,
+            ),
+          );
+        },
+      );
+      return;
+    }
+
     final result = await _searchDirectRoutes(
       origLat: origin.lat,
       origLng: origin.lng,
@@ -404,6 +447,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
             routeStatus: RouteSearchStatus.error,
             routeErrorMessage: failure.message,
             suggestions: const [],
+            transfers: const [],
           ),
         );
       },
@@ -412,6 +456,7 @@ class RouteSearchBloc extends Bloc<RouteSearchEvent, RouteSearchState> {
           state.copyWith(
             routeStatus: RouteSearchStatus.loaded,
             suggestions: suggestions,
+            transfers: const [],
             clearRouteErrorMessage: true,
           ),
         );

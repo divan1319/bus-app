@@ -31,7 +31,8 @@ func openTestDB(t *testing.T) (*search.Service, *search.Handler, func()) {
 
 	placesRepo := search.NewPostgresPlacesRepository(pool)
 	finder := search.NewDirectRouteFinder(pool)
-	svc := search.NewService(placesRepo, finder)
+	transferFinder := search.NewPostGISTransferFinder(pool, cfg.TransferMaxWalkMeters)
+	svc := search.NewService(placesRepo, finder).WithTransferFinder(transferFinder)
 	handler := search.NewHandler(svc, nil)
 	return svc, handler, pool.Close
 }
@@ -140,8 +141,104 @@ func TestSearchRoutesDirectionalPostGIS(t *testing.T) {
 		if payload.Results == nil {
 			t.Fatalf("expected empty JSON array [], got null: %s", rec.Body.String())
 		}
-		if len(payload.Results) != 0 {
-			t.Fatalf("expected 0 results for far-away coords, got %d", len(payload.Results))
+		if payload.Transfers == nil {
+			t.Fatalf("expected empty transfers JSON array [], got null: %s", rec.Body.String())
+		}
+		if len(payload.Results) != 0 || len(payload.Transfers) != 0 {
+			t.Fatalf("expected 0 results and 0 transfers for far-away coords, got %d / %d", len(payload.Results), len(payload.Transfers))
+		}
+	})
+}
+
+func TestSearchRoutesTransfersPostGIS(t *testing.T) {
+	svc, handler, cleanup := openTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	// Salvador del Mundo (13.7013, -89.2244) on Ruta 42 inbound ->
+	// Plaza Mundo (13.6988, -89.1496) on Ruta 29 outbound via Centro Histórico (Plaza Gerardo Barrios).
+	t.Run("Salvador del Mundo to Plaza Mundo finds 42 inbound -> 29 outbound transfer", func(t *testing.T) {
+		direct, transfers, err := svc.SearchRoutesWithTransfers(ctx, search.RouteSearchQuery{
+			OrigLat:          13.7013,
+			OrigLng:          -89.2244,
+			DestLat:          13.6988,
+			DestLng:          -89.1496,
+			RadiusMeters:     600,
+			IncludeTransfers: true,
+		})
+		if err != nil {
+			t.Fatalf("SearchRoutesWithTransfers failed: %v", err)
+		}
+		if len(direct) != 0 {
+			t.Fatalf("expected no direct routes from Salvador del Mundo to Plaza Mundo, got %+v", direct)
+		}
+		if len(transfers) == 0 {
+			t.Fatalf("expected at least 1 transfer itinerary, got 0")
+		}
+		if len(transfers) > 5 {
+			t.Fatalf("expected at most 5 transfer results, got %d", len(transfers))
+		}
+
+		found42to29 := false
+		for _, tr := range transfers {
+			if tr.FirstLeg.RouteID == tr.SecondLeg.RouteID {
+				t.Errorf("transfer must use distinct route_ids: %+v", tr)
+			}
+			if tr.FirstLeg.OriginFraction >= tr.FirstLeg.DestinationFraction {
+				t.Errorf("first leg direction invalid: %+v", tr.FirstLeg)
+			}
+			if tr.SecondLeg.OriginFraction >= tr.SecondLeg.DestinationFraction {
+				t.Errorf("second leg direction invalid: %+v", tr.SecondLeg)
+			}
+			if tr.TransferWalkMeters > 350.0 {
+				t.Errorf("transfer walk exceeds 350m: %+v", tr)
+			}
+			if tr.FirstLeg.RouteCode == "42" && tr.FirstLeg.Direction == "inbound" &&
+				tr.SecondLeg.RouteCode == "29" && tr.SecondLeg.Direction == "outbound" {
+				found42to29 = true
+				if tr.TransferPoint.Name != "Plaza Gerardo Barrios" {
+					t.Errorf("expected transfer at Plaza Gerardo Barrios, got %+v", tr.TransferPoint)
+				}
+			}
+		}
+		if !found42to29 {
+			t.Fatalf("expected 42 inbound -> 29 outbound transfer, got: %+v", transfers)
+		}
+	})
+
+	t.Run("includeTransfers=false returns empty transfers array via HTTP", func(t *testing.T) {
+		router := httpapi.NewRouter(httpapi.RouterDeps{SearchRoutes: handler.SearchRoutes})
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/search/routes?origLat=13.7013&origLng=-89.2244&destLat=13.6988&destLng=-89.1496&radiusMeters=600&includeTransfers=false", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var payload search.SearchRoutesResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		if payload.Transfers == nil || len(payload.Transfers) != 0 {
+			t.Fatalf("expected non-nil empty transfers array, got %+v", payload.Transfers)
+		}
+	})
+
+	t.Run("default includeTransfers=true returns transfers via HTTP", func(t *testing.T) {
+		router := httpapi.NewRouter(httpapi.RouterDeps{SearchRoutes: handler.SearchRoutes})
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/search/routes?origLat=13.7013&origLng=-89.2244&destLat=13.6988&destLng=-89.1496&radiusMeters=600", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var payload search.SearchRoutesResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		if len(payload.Transfers) == 0 {
+			t.Fatalf("expected non-empty transfers by default, got: %s", rec.Body.String())
 		}
 	})
 }

@@ -4,11 +4,20 @@ namespace App\Services;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Throwable;
 
 class TelemetryMonitorService
 {
+    public const CLUSTER_MAX_DISTANCE_METERS = 60.0;
+
+    public const CLUSTER_MAX_HEADING_DIFF_DEGREES = 45.0;
+
+    public const CLUSTER_MIN_SPEED_FOR_HEADING_MPS = 1.5;
+
+    public const CLUSTER_MAX_SPEED_DIFF_MPS = 5.0;
+
     public function __construct(
         private readonly string $redisConnection = 'telemetry',
     ) {}
@@ -20,6 +29,7 @@ class TelemetryMonitorService
      *     redis_available: bool,
      *     error: ?string,
      *     total_active_buses: int,
+     *     total_virtual_buses: int,
      *     active_variants: int,
      *     buses: list<array{
      *         session_id: string,
@@ -38,6 +48,31 @@ class TelemetryMonitorService
      *         updated_at: string,
      *         age_seconds: int,
      *         ttl_seconds: int
+     *     }>,
+     *     virtual_buses: list<array{
+     *         bus_id: string,
+     *         bus_short: string,
+     *         session_id: string,
+     *         session_short: string,
+     *         variant_id: int,
+     *         route_code: string,
+     *         route_name: string,
+     *         direction: string,
+     *         label: string,
+     *         color_hex: string,
+     *         lat: float,
+     *         lng: float,
+     *         speed_mps: float,
+     *         speed_kmh: float,
+     *         heading: float,
+     *         updated_at: string,
+     *         age_seconds: int,
+     *         max_age_seconds: int,
+     *         ttl_seconds: int,
+     *         min_ttl_seconds: int,
+     *         max_ttl_seconds: int,
+     *         report_count: int,
+     *         confidence: string
      *     }>
      * }
      */
@@ -73,8 +108,10 @@ class TelemetryMonitorService
                     'redis_available' => true,
                     'error' => null,
                     'total_active_buses' => 0,
+                    'total_virtual_buses' => 0,
                     'active_variants' => 0,
                     'buses' => [],
+                    'virtual_buses' => [],
                 ];
             }
 
@@ -169,33 +206,126 @@ class TelemetryMonitorService
                     <=> [$b['route_code'], $b['direction'], $b['session_id']];
             });
 
+            $virtualBuses = $this->clusterBuses($buses);
+
             return [
                 'redis_available' => true,
                 'error' => null,
                 'total_active_buses' => count($buses),
+                'total_virtual_buses' => count($virtualBuses),
                 'active_variants' => count($activeVariantIds),
                 'buses' => $buses,
+                'virtual_buses' => $virtualBuses,
             ];
         } catch (Throwable $e) {
             return [
                 'redis_available' => false,
                 'error' => $e->getMessage(),
                 'total_active_buses' => 0,
+                'total_virtual_buses' => 0,
                 'active_variants' => 0,
                 'buses' => [],
+                'virtual_buses' => [],
             ];
         }
     }
 
     /**
-     * Check connectivity to PostgreSQL (transit) and Redis (telemetry).
+     * Cluster raw session pings on the same route variant into virtual buses
+     * using the exact same spatial/heading/speed thresholds as the Go backend.
      *
-     * @return array{postgres: bool, redis: bool}
+     * @param  list<array<string, mixed>>  $rawBuses
+     * @return list<array{
+     *     bus_id: string,
+     *     bus_short: string,
+     *     session_id: string,
+     *     session_short: string,
+     *     variant_id: int,
+     *     route_code: string,
+     *     route_name: string,
+     *     direction: string,
+     *     label: string,
+     *     color_hex: string,
+     *     lat: float,
+     *     lng: float,
+     *     speed_mps: float,
+     *     speed_kmh: float,
+     *     heading: float,
+     *     updated_at: string,
+     *     age_seconds: int,
+     *     max_age_seconds: int,
+     *     ttl_seconds: int,
+     *     min_ttl_seconds: int,
+     *     max_ttl_seconds: int,
+     *     report_count: int,
+     *     confidence: string
+     * }>
+     */
+    public function clusterBuses(array $rawBuses): array
+    {
+        if ($rawBuses === []) {
+            return [];
+        }
+
+        $byVariant = [];
+
+        foreach ($rawBuses as $bus) {
+            $vid = (int) ($bus['variant_id'] ?? 0);
+            $byVariant[$vid][] = $bus;
+        }
+
+        $virtualBuses = [];
+
+        foreach ($byVariant as $members) {
+            usort($members, static fn (array $a, array $b): int => strcmp(
+                (string) ($a['session_id'] ?? ''),
+                (string) ($b['session_id'] ?? ''),
+            ));
+
+            /** @var list<list<array<string, mixed>>> $clusters */
+            $clusters = [];
+
+            foreach ($members as $candidate) {
+                $placed = false;
+
+                foreach ($clusters as $idx => $clusterMembers) {
+                    $centroid = $this->computeClusterCentroid($clusterMembers);
+
+                    if ($this->belongsToCluster($candidate, $centroid)) {
+                        $clusters[$idx][] = $candidate;
+                        $placed = true;
+                        break;
+                    }
+                }
+
+                if (! $placed) {
+                    $clusters[] = [$candidate];
+                }
+            }
+
+            foreach ($clusters as $clusterMembers) {
+                $virtualBuses[] = $this->buildVirtualBus($clusterMembers);
+            }
+        }
+
+        usort($virtualBuses, static function (array $a, array $b): int {
+            return [$a['route_code'], $a['direction'], $a['bus_id']]
+                <=> [$b['route_code'], $b['direction'], $b['bus_id']];
+        });
+
+        return $virtualBuses;
+    }
+
+    /**
+     * Check connectivity to PostgreSQL (transit), Redis (telemetry), and the Go API (/health).
+     *
+     * @return array{postgres: bool, redis: bool, go_api: bool}
      */
     public function checkHealth(): array
     {
         $postgresOk = false;
         $redisOk = false;
+        $goApiOk = false;
 
         try {
             DB::connection('transit')->selectOne('SELECT 1 AS ok');
@@ -211,10 +341,228 @@ class TelemetryMonitorService
             $redisOk = false;
         }
 
+        try {
+            $baseUrl = rtrim((string) config('transit.go_api_url', 'http://127.0.0.1:8080'), '/');
+            $response = Http::timeout(2)->acceptJson()->get("{$baseUrl}/health");
+            $goApiOk = $response->successful();
+        } catch (Throwable) {
+            $goApiOk = false;
+        }
+
         return [
             'postgres' => $postgresOk,
             'redis' => $redisOk,
+            'go_api' => $goApiOk,
         ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $members
+     * @return array{lat: float, lng: float, speed_mps: float, heading: float}
+     */
+    private function computeClusterCentroid(array $members): array
+    {
+        $count = count($members);
+        $sumLat = 0.0;
+        $sumLng = 0.0;
+        $sumSpeed = 0.0;
+        $sumSin = 0.0;
+        $sumCos = 0.0;
+
+        foreach ($members as $member) {
+            $sumLat += (float) ($member['lat'] ?? 0.0);
+            $sumLng += (float) ($member['lng'] ?? 0.0);
+            $sumSpeed += (float) ($member['speed_mps'] ?? 0.0);
+            $headingRad = deg2rad((float) ($member['heading'] ?? 0.0));
+            $sumSin += sin($headingRad);
+            $sumCos += cos($headingRad);
+        }
+
+        $meanHeading = rad2deg(atan2($sumSin, $sumCos));
+        $meanHeading = fmod($meanHeading + 360.0, 360.0);
+        if ($meanHeading >= 360.0 || $meanHeading == -0.0) {
+            $meanHeading = 0.0;
+        }
+
+        return [
+            'lat' => $sumLat / $count,
+            'lng' => $sumLng / $count,
+            'speed_mps' => $sumSpeed / $count,
+            'heading' => $meanHeading,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $candidate
+     * @param  array{lat: float, lng: float, speed_mps: float, heading: float}  $centroid
+     */
+    private function belongsToCluster(array $candidate, array $centroid): bool
+    {
+        $distance = $this->haversineMeters(
+            (float) ($candidate['lat'] ?? 0.0),
+            (float) ($candidate['lng'] ?? 0.0),
+            $centroid['lat'],
+            $centroid['lng'],
+        );
+
+        if ($distance > self::CLUSTER_MAX_DISTANCE_METERS) {
+            return false;
+        }
+
+        $candidateSpeed = (float) ($candidate['speed_mps'] ?? 0.0);
+        if (abs($candidateSpeed - $centroid['speed_mps']) > self::CLUSTER_MAX_SPEED_DIFF_MPS) {
+            return false;
+        }
+
+        if (
+            $candidateSpeed >= self::CLUSTER_MIN_SPEED_FOR_HEADING_MPS
+            && $centroid['speed_mps'] >= self::CLUSTER_MIN_SPEED_FOR_HEADING_MPS
+        ) {
+            $headingDiff = $this->circularHeadingDiffDegrees(
+                (float) ($candidate['heading'] ?? 0.0),
+                $centroid['heading'],
+            );
+
+            if ($headingDiff > self::CLUSTER_MAX_HEADING_DIFF_DEGREES) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $members
+     * @return array{
+     *     bus_id: string,
+     *     bus_short: string,
+     *     session_id: string,
+     *     session_short: string,
+     *     variant_id: int,
+     *     route_code: string,
+     *     route_name: string,
+     *     direction: string,
+     *     label: string,
+     *     color_hex: string,
+     *     lat: float,
+     *     lng: float,
+     *     speed_mps: float,
+     *     speed_kmh: float,
+     *     heading: float,
+     *     updated_at: string,
+     *     age_seconds: int,
+     *     max_age_seconds: int,
+     *     ttl_seconds: int,
+     *     min_ttl_seconds: int,
+     *     max_ttl_seconds: int,
+     *     report_count: int,
+     *     confidence: string
+     * }
+     */
+    private function buildVirtualBus(array $members): array
+    {
+        $reportCount = count($members);
+        $centroid = $this->computeClusterCentroid($members);
+        $first = $members[0];
+
+        $sessionIds = array_map(
+            static fn (array $m): string => (string) ($m['session_id'] ?? ''),
+            $members,
+        );
+        sort($sessionIds);
+        $smallestId = $sessionIds[0];
+
+        $busId = $reportCount > 1
+            ? 'cluster-' . substr($smallestId, 0, 8)
+            : $smallestId;
+        $busShort = $reportCount > 1
+            ? 'c-' . substr($smallestId, 0, 6)
+            : (strlen($smallestId) > 8 ? substr($smallestId, 0, 8) : $smallestId);
+
+        $ages = array_map(static fn (array $m): int => (int) ($m['age_seconds'] ?? 0), $members);
+        $ttls = array_map(static fn (array $m): int => (int) ($m['ttl_seconds'] ?? 0), $members);
+
+        $latestUpdatedAt = '';
+        $latestTimestamp = -1;
+
+        foreach ($members as $member) {
+            $rawTs = (string) ($member['updated_at'] ?? '');
+            if ($rawTs === '') {
+                continue;
+            }
+            try {
+                $ts = CarbonImmutable::parse($rawTs)->getTimestamp();
+                if ($ts >= $latestTimestamp) {
+                    $latestTimestamp = $ts;
+                    $latestUpdatedAt = $rawTs;
+                }
+            } catch (Throwable) {
+                if ($latestUpdatedAt === '') {
+                    $latestUpdatedAt = $rawTs;
+                }
+            }
+        }
+
+        $confidence = match (true) {
+            $reportCount >= 3 => 'high',
+            $reportCount === 2 => 'medium',
+            default => 'low',
+        };
+
+        $minAge = min($ages);
+        $maxAge = max($ages);
+        $minTtl = min($ttls);
+        $maxTtl = max($ttls);
+
+        $roundedHeading = round($centroid['heading'], 1);
+        if ($roundedHeading >= 360.0 || $roundedHeading == -0.0) {
+            $roundedHeading = 0.0;
+        }
+
+        return [
+            'bus_id' => $busId,
+            'bus_short' => $busShort,
+            'session_id' => $busId,
+            'session_short' => $busShort,
+            'variant_id' => (int) ($first['variant_id'] ?? 0),
+            'route_code' => (string) ($first['route_code'] ?? '?'),
+            'route_name' => (string) ($first['route_name'] ?? ''),
+            'direction' => (string) ($first['direction'] ?? ''),
+            'label' => (string) ($first['label'] ?? ''),
+            'color_hex' => (string) ($first['color_hex'] ?? '#64748B'),
+            'lat' => round($centroid['lat'], 6),
+            'lng' => round($centroid['lng'], 6),
+            'speed_mps' => round($centroid['speed_mps'], 2),
+            'speed_kmh' => round($centroid['speed_mps'] * 3.6, 1),
+            'heading' => $roundedHeading,
+            'updated_at' => $latestUpdatedAt,
+            'age_seconds' => $minAge,
+            'max_age_seconds' => $maxAge,
+            'ttl_seconds' => $maxTtl,
+            'min_ttl_seconds' => $minTtl,
+            'max_ttl_seconds' => $maxTtl,
+            'report_count' => $reportCount,
+            'confidence' => $confidence,
+        ];
+    }
+
+    private function haversineMeters(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        $earthRadius = 6371000.0;
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLng = deg2rad($lng2 - $lng1);
+
+        $a = sin($dLat / 2.0) ** 2
+            + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * (sin($dLng / 2.0) ** 2);
+
+        return 2.0 * $earthRadius * atan2(sqrt($a), sqrt(max(0.0, 1.0 - $a)));
+    }
+
+    private function circularHeadingDiffDegrees(float $a, float $b): float
+    {
+        $diff = abs(fmod($a - $b, 360.0));
+
+        return $diff > 180.0 ? 360.0 - $diff : $diff;
     }
 
     /**

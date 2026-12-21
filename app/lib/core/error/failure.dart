@@ -44,6 +44,19 @@ final class OffRouteFailure extends Failure {
   List<Object?> get props => [message, code, distanceMeters];
 }
 
+final class ImmobileFailure extends Failure {
+  const ImmobileFailure({
+    required this.stationarySeconds,
+    super.message = 'Sesión pausada por inmovilidad prolongada.',
+    super.code = 'immobile',
+  });
+
+  final int stationarySeconds;
+
+  @override
+  List<Object?> get props => [message, code, stationarySeconds];
+}
+
 final class RateLimitFailure extends Failure {
   const RateLimitFailure({
     required this.retryAfterSeconds,

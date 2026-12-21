@@ -38,6 +38,36 @@ func NewSSEHandler(hub *Hub, checker VariantChecker, keepaliveInterval time.Dura
 	}
 }
 
+// HandleSnapshot handles GET /api/v1/routes/{variantId}/buses.
+func (h *SSEHandler) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
+	rawID := r.PathValue("variantId")
+	variantID, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || variantID <= 0 {
+		httpapi.WriteError(w, http.StatusBadRequest, httpapi.ErrCodeValidation, "variantId must be a positive integer")
+		return
+	}
+
+	exists, err := h.checker.VariantExists(r.Context(), variantID)
+	if err != nil {
+		h.logger.Error("check variant existence for snapshot failed", "variant_id", variantID, "error", err)
+		httpapi.WriteError(w, http.StatusInternalServerError, httpapi.ErrCodeInternal, "failed to verify route variant")
+		return
+	}
+	if !exists {
+		httpapi.WriteError(w, http.StatusNotFound, httpapi.ErrCodeNotFound, "route variant not found")
+		return
+	}
+
+	payload, err := h.hub.Snapshot(r.Context(), variantID)
+	if err != nil {
+		h.logger.Error("load variant snapshot failed", "variant_id", variantID, "error", err)
+		httpapi.WriteError(w, http.StatusInternalServerError, httpapi.ErrCodeInternal, "failed to load active buses")
+		return
+	}
+
+	httpapi.WriteJSON(w, http.StatusOK, payload)
+}
+
 // HandleStream handles GET /api/v1/routes/{variantId}/stream.
 func (h *SSEHandler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	rawID := r.PathValue("variantId")

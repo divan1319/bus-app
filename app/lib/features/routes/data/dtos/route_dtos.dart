@@ -1,9 +1,12 @@
 import '../../../../core/error/failure.dart';
 import '../../../../core/error/result.dart';
+import '../../../../core/map/map_models.dart';
 import '../../domain/entities/bus_route.dart';
 import '../../domain/entities/bus_stop.dart';
 import '../../domain/entities/place_result.dart';
+import '../../domain/entities/route_search_bundle.dart';
 import '../../domain/entities/route_suggestion.dart';
+import '../../domain/entities/route_transfer_suggestion.dart';
 import '../../domain/entities/route_variant.dart';
 import '../../domain/entities/route_variant_detail.dart';
 import '../mappers/geojson_mapper.dart';
@@ -143,6 +146,14 @@ abstract final class RouteDtos {
   static Result<List<RouteSuggestion>> parseRouteSuggestionsResponse(
     dynamic data,
   ) {
+    return parseRouteSearchBundle(data).fold(
+      onFailure: Err.new,
+      onSuccess: (bundle) => Success(bundle.direct),
+    );
+  }
+
+  /// Parses direct `results[]` and optional 1-transfer `transfers[]`.
+  static Result<RouteSearchBundle> parseRouteSearchBundle(dynamic data) {
     if (data is! Map<dynamic, dynamic>) {
       return const Err(
         ValidationFailure(
@@ -150,36 +161,92 @@ abstract final class RouteDtos {
         ),
       );
     }
-    final rawResults = data['results'];
-    if (rawResults is! List<dynamic>) {
-      return const Success(<RouteSuggestion>[]);
-    }
 
     final suggestions = <RouteSuggestion>[];
-    for (final item in rawResults) {
-      if (item is Map<dynamic, dynamic>) {
-        suggestions.add(
-          RouteSuggestion(
-            variantId: _asInt(item['variant_id']),
-            routeId: _asInt(item['route_id']),
-            routeCode: _asString(item['route_code']),
-            routeName: _asString(item['route_name']),
-            colorHex: _asString(item['color_hex'], fallback: '#1D4ED8'),
-            direction: RouteDirection.fromWire(item['direction'] as String?),
-            label: _asString(item['label']),
-            originWalkMeters: _asDouble(item['origin_walk_meters']),
-            destinationWalkMeters: _asDouble(item['destination_walk_meters']),
-            totalWalkMeters: _asDouble(item['total_walk_meters']),
-            originFraction: _asDouble(item['origin_fraction']),
-            destinationFraction: _asDouble(item['destination_fraction']),
-          ),
-        );
+    final rawResults = data['results'];
+    if (rawResults is List<dynamic>) {
+      for (final item in rawResults) {
+        if (item is Map<dynamic, dynamic>) {
+          suggestions.add(_parseRouteSuggestion(item));
+        }
       }
     }
     suggestions.sort(
       (a, b) => a.totalWalkMeters.compareTo(b.totalWalkMeters),
     );
-    return Success(List<RouteSuggestion>.unmodifiable(suggestions));
+
+    final transfers = <RouteTransferSuggestion>[];
+    final rawTransfers = data['transfers'];
+    if (rawTransfers is List<dynamic>) {
+      for (final item in rawTransfers) {
+        if (item is Map<dynamic, dynamic>) {
+          final parsed = _parseTransferSuggestion(item);
+          if (parsed != null) {
+            transfers.add(parsed);
+          }
+        }
+      }
+    }
+    transfers.sort(
+      (a, b) => a.totalWalkMeters.compareTo(b.totalWalkMeters),
+    );
+
+    return Success(
+      RouteSearchBundle(
+        direct: List<RouteSuggestion>.unmodifiable(suggestions),
+        transfers: List<RouteTransferSuggestion>.unmodifiable(transfers),
+      ),
+    );
+  }
+
+  static RouteSuggestion _parseRouteSuggestion(Map<dynamic, dynamic> item) {
+    return RouteSuggestion(
+      variantId: _asInt(item['variant_id']),
+      routeId: _asInt(item['route_id']),
+      routeCode: _asString(item['route_code']),
+      routeName: _asString(item['route_name']),
+      colorHex: _asString(item['color_hex'], fallback: '#1D4ED8'),
+      direction: RouteDirection.fromWire(item['direction'] as String?),
+      label: _asString(item['label']),
+      originWalkMeters: _asDouble(item['origin_walk_meters']),
+      destinationWalkMeters: _asDouble(item['destination_walk_meters']),
+      totalWalkMeters: _asDouble(item['total_walk_meters']),
+      originFraction: _asDouble(item['origin_fraction']),
+      destinationFraction: _asDouble(item['destination_fraction']),
+    );
+  }
+
+  static RouteTransferSuggestion? _parseTransferSuggestion(
+    Map<dynamic, dynamic> item,
+  ) {
+    final firstLegRaw = item['first_leg'];
+    final secondLegRaw = item['second_leg'];
+    if (firstLegRaw is! Map<dynamic, dynamic> ||
+        secondLegRaw is! Map<dynamic, dynamic>) {
+      return null;
+    }
+
+    final transferPointRaw = item['transfer_point'];
+    final transferPointName = transferPointRaw is Map<dynamic, dynamic>
+        ? _asString(transferPointRaw['name'], fallback: 'Punto de transbordo')
+        : 'Punto de transbordo';
+    final transferLat = transferPointRaw is Map<dynamic, dynamic>
+        ? _asDouble(transferPointRaw['lat'])
+        : 0.0;
+    final transferLng = transferPointRaw is Map<dynamic, dynamic>
+        ? _asDouble(transferPointRaw['lng'])
+        : 0.0;
+
+    return RouteTransferSuggestion(
+      firstLeg: _parseRouteSuggestion(firstLegRaw),
+      secondLeg: _parseRouteSuggestion(secondLegRaw),
+      transferPointName: transferPointName,
+      transferPoint: GeoPoint(lat: transferLat, lng: transferLng),
+      originWalkMeters: _asDouble(item['origin_walk_meters']),
+      transferWalkMeters: _asDouble(item['transfer_walk_meters']),
+      destinationWalkMeters: _asDouble(item['destination_walk_meters']),
+      totalWalkMeters: _asDouble(item['total_walk_meters']),
+    );
   }
 
   static int _asInt(dynamic value) {

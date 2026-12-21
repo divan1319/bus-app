@@ -6,7 +6,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../../../core/error/failure.dart';
 import '../../../../core/location/location_service.dart';
+import '../../../../core/network/backoff_policy.dart';
 import '../../domain/repositories/telemetry_repository.dart';
+import '../../domain/services/background_tracking_service.dart';
 import 'trip_tracking_state.dart';
 
 export 'trip_tracking_state.dart';
@@ -44,6 +46,15 @@ final class _TripLocationUpdated extends TripTrackingEvent {
   List<Object?> get props => [point];
 }
 
+final class _TripRetryPingRequested extends TripTrackingEvent {
+  const _TripRetryPingRequested(this.point);
+
+  final LocationPoint point;
+
+  @override
+  List<Object?> get props => [point];
+}
+
 final class _TripLocationFailed extends TripTrackingEvent {
   const _TripLocationFailed(this.message);
 
@@ -56,19 +67,27 @@ final class _TripLocationFailed extends TripTrackingEvent {
 /// Finite state machine managing anonymous, ephemeral trip telemetry.
 ///
 /// The session UUID v4 exists solely in memory while [TripActive] and is
-/// discarded immediately when stopped or paused off-route.
+/// discarded immediately when stopped, paused off-route, or paused due to
+/// prolonged immobility.
 class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
   TripTrackingBloc({
     required this._locationService,
     required this._telemetryRepository,
+    BackgroundTrackingService? backgroundTrackingService,
+    BackoffPolicy? backoffPolicy,
+    this.apiBaseUrl = '',
     this.minPingInterval = const Duration(seconds: 10),
     String Function()? sessionIdGenerator,
     DateTime Function()? clock,
-  })  : _sessionIdGenerator = sessionIdGenerator ?? _defaultSessionIdGenerator,
+  })  : _backgroundTrackingService =
+            backgroundTrackingService ?? NoOpBackgroundTrackingService(),
+        _backoffPolicy = backoffPolicy ?? BackoffPolicy(),
+        _sessionIdGenerator = sessionIdGenerator ?? _defaultSessionIdGenerator,
         _clock = clock ?? DateTime.now,
         super(const TripIdle()) {
     on<TripStartRequested>(_onStartRequested);
     on<_TripLocationUpdated>(_onLocationUpdated);
+    on<_TripRetryPingRequested>(_onRetryPingRequested);
     on<_TripLocationFailed>(_onLocationFailed);
     on<TripStopRequested>(_onStopRequested);
     on<TripResetRequested>(_onResetRequested);
@@ -78,18 +97,23 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
 
   final LocationService _locationService;
   final TelemetryRepository _telemetryRepository;
+  final BackgroundTrackingService _backgroundTrackingService;
+  final BackoffPolicy _backoffPolicy;
+  final String apiBaseUrl;
   final Duration minPingInterval;
   final String Function() _sessionIdGenerator;
   final DateTime Function() _clock;
 
   StreamSubscription<LocationPoint>? _positionSubscription;
+  Timer? _retryTimer;
+  LocationPoint? _pendingRetryPoint;
   DateTime? _lastPingSentAt;
 
   Future<void> _onStartRequested(
     TripStartRequested event,
     Emitter<TripTrackingState> emit,
   ) async {
-    await _cancelPositionSubscription();
+    await _stopResources();
     _lastPingSentAt = null;
 
     emit(const TripRequestingPermission());
@@ -123,11 +147,27 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     }
 
     final sessionId = _sessionIdGenerator();
+    var backgroundActive = false;
+    try {
+      backgroundActive = await _backgroundTrackingService.startTracking(
+        sessionId: sessionId,
+        variantId: event.variantId,
+        apiBaseUrl: apiBaseUrl,
+      );
+    } on Object {
+      backgroundActive = false;
+    }
+    if (isClosed) {
+      await _backgroundTrackingService.stopTracking();
+      return;
+    }
+
     emit(
       TripActive(
         sessionId: sessionId,
         variantId: event.variantId,
         pingsSent: 0,
+        backgroundActive: backgroundActive,
       ),
     );
 
@@ -165,17 +205,38 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
       return;
     }
 
+    await _sendPing(event.point, now, emit);
+  }
+
+  Future<void> _onRetryPingRequested(
+    _TripRetryPingRequested event,
+    Emitter<TripTrackingState> emit,
+  ) async {
+    final current = state;
+    if (current is! TripActive) return;
+    final point = _pendingRetryPoint ?? event.point;
+    await _sendPing(point, _clock(), emit);
+  }
+
+  Future<void> _sendPing(
+    LocationPoint point,
+    DateTime now,
+    Emitter<TripTrackingState> emit,
+  ) async {
+    final current = state;
+    if (current is! TripActive) return;
+
     _lastPingSentAt = now;
     emit(current.copyWith(isSending: true));
 
     final result = await _telemetryRepository.sendPing(
       sessionId: current.sessionId,
       variantId: current.variantId,
-      lat: event.point.lat,
-      lng: event.point.lng,
-      speed: event.point.speedMps ?? 0,
-      heading: event.point.headingDegrees ?? 0,
-      timestamp: event.point.timestamp,
+      lat: point.lat,
+      lng: point.lng,
+      speed: point.speedMps ?? 0,
+      heading: point.headingDegrees ?? 0,
+      timestamp: point.timestamp,
     );
 
     if (isClosed) return;
@@ -185,21 +246,44 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     }
 
     if (result.isSuccess) {
+      _cancelRetryTimer();
+      _pendingRetryPoint = null;
+      final nextPingsSent = latest.pingsSent + 1;
       emit(
         latest.copyWith(
           lastPingAt: now,
-          pingsSent: latest.pingsSent + 1,
+          pingsSent: nextPingsSent,
           isSending: false,
           rateLimited: false,
+          isReconnecting: false,
+          reconnectAttempt: 0,
         ),
       );
+      if (latest.backgroundActive) {
+        final reportWord = nextPingsSent == 1 ? 'reporte' : 'reportes';
+        unawaited(
+          _backgroundTrackingService.updateNotification(
+            title: 'Viaje anónimo activo',
+            content: 'Viaje anónimo activo · $nextPingsSent $reportWord',
+          ),
+        );
+      }
       return;
     }
 
     final failure = result.failureOrNull!;
     switch (failure) {
+      case ImmobileFailure(:final stationarySeconds):
+        await _stopResources();
+        _lastPingSentAt = null;
+        emit(
+          TripPausedImmobile(
+            variantId: latest.variantId,
+            stationarySeconds: stationarySeconds,
+          ),
+        );
       case OffRouteFailure(:final distanceMeters):
-        await _cancelPositionSubscription();
+        await _stopResources();
         _lastPingSentAt = null;
         emit(
           TripPausedOffRoute(
@@ -214,6 +298,18 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
             rateLimited: true,
           ),
         );
+      case NetworkFailure():
+        final nextAttempt = latest.reconnectAttempt + 1;
+        _pendingRetryPoint = point;
+        _scheduleRetry(point, nextAttempt);
+        emit(
+          latest.copyWith(
+            isSending: false,
+            rateLimited: false,
+            isReconnecting: true,
+            reconnectAttempt: nextAttempt,
+          ),
+        );
       default:
         emit(
           latest.copyWith(
@@ -224,11 +320,21 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     }
   }
 
+  void _scheduleRetry(LocationPoint point, int attempt) {
+    _cancelRetryTimer();
+    final delay = _backoffPolicy.delayForAttempt(attempt);
+    _retryTimer = Timer(delay, () {
+      if (!isClosed) {
+        add(_TripRetryPingRequested(point));
+      }
+    });
+  }
+
   Future<void> _onLocationFailed(
     _TripLocationFailed event,
     Emitter<TripTrackingState> emit,
   ) async {
-    await _cancelPositionSubscription();
+    await _stopResources();
     _lastPingSentAt = null;
     emit(TripError(message: event.message));
   }
@@ -240,7 +346,7 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     final current = state;
     final activeSessionId = current is TripActive ? current.sessionId : null;
 
-    await _cancelPositionSubscription();
+    await _stopResources();
     _lastPingSentAt = null;
 
     if (activeSessionId != null) {
@@ -256,21 +362,40 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     TripResetRequested event,
     Emitter<TripTrackingState> emit,
   ) async {
-    await _cancelPositionSubscription();
+    await _stopResources();
     _lastPingSentAt = null;
     emit(const TripIdle());
   }
 
-  Future<void> _cancelPositionSubscription() async {
+  void _cancelRetryTimer() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+  }
+
+  Future<void> _stopResources() async {
+    _cancelRetryTimer();
+    _pendingRetryPoint = null;
     final sub = _positionSubscription;
     _positionSubscription = null;
     await sub?.cancel();
+    try {
+      await _backgroundTrackingService.stopTracking();
+    } on Object {
+      // Ignore platform stop failures so teardown always finishes cleanly.
+    }
   }
 
   @override
   Future<void> close() async {
+    _cancelRetryTimer();
+    _pendingRetryPoint = null;
     await _positionSubscription?.cancel();
     _positionSubscription = null;
+    try {
+      await _backgroundTrackingService.stopTracking();
+    } on Object {
+      // Ignore platform stop failures so teardown always finishes cleanly.
+    }
     return super.close();
   }
 }

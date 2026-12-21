@@ -48,6 +48,8 @@ type segment struct {
 type simBus struct {
 	sessionID string
 	distance  float64
+	offset    float64
+	paused    bool
 }
 
 type pingPayload struct {
@@ -67,16 +69,20 @@ func main() {
 	busesCount := flag.Int("buses", 1, "Number of simulated buses")
 	speedMPS := flag.Float64("speed-mps", 8.5, "Bus speed in meters per second")
 	leaveToExpire := flag.Bool("leave-to-expire", false, "Skip DELETE session cleanup on exit so Redis TTL expiry can be observed")
+	clusterTogether := flag.Bool("cluster-together", false, "Keep all simulated buses within spread-meters of each other moving synchronously")
+	spreadMeters := flag.Float64("spread-meters", 15.0, "Maximum spacing in meters between buses when --cluster-together is enabled")
+	immobile := flag.Bool("immobile", false, "Keep simulated buses stationary at start point to trigger 422 immobile")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
-	if *variantID <= 0 || *busesCount <= 0 || *interval <= 0 || *speedMPS < 0 {
+	if *variantID <= 0 || *busesCount <= 0 || *interval <= 0 || *speedMPS < 0 || *spreadMeters < 0 {
 		logger.Error("invalid simulator flags",
 			"variant_id", *variantID,
 			"buses", *busesCount,
 			"interval", interval.String(),
 			"speed_mps", *speedMPS,
+			"spread_meters", *spreadMeters,
 		)
 		os.Exit(1)
 	}
@@ -99,16 +105,33 @@ func main() {
 	}
 
 	buses := make([]simBus, *busesCount)
+	baseDistance := 0.0
 	for i := 0; i < *busesCount; i++ {
 		id, err := telemetry.NewUUIDv4()
 		if err != nil {
 			logger.Error("failed to generate session uuid", "error", err)
 			os.Exit(1)
 		}
+		dist := float64(i) * totalLen / float64(*busesCount)
+		offset := 0.0
+		if *clusterTogether {
+			dist = 0
+			if *busesCount > 1 {
+				offset = (float64(i)/float64(*busesCount-1) - 0.5) * (*spreadMeters)
+			}
+		} else if *immobile {
+			dist = 0
+		}
 		buses[i] = simBus{
 			sessionID: id,
-			distance:  float64(i) * totalLen / float64(*busesCount),
+			distance:  dist,
+			offset:    offset,
 		}
+	}
+
+	effectiveSpeed := *speedMPS
+	if *immobile {
+		effectiveSpeed = 0
 	}
 
 	logger.Info("simulator started",
@@ -116,20 +139,30 @@ func main() {
 		"variant_id", *variantID,
 		"buses", *busesCount,
 		"interval", interval.String(),
-		"speed_mps", *speedMPS,
+		"speed_mps", effectiveSpeed,
 		"route_length_meters", math.Round(totalLen*10)/10,
 		"leave_to_expire", *leaveToExpire,
+		"cluster_together", *clusterTogether,
+		"spread_meters", *spreadMeters,
+		"immobile", *immobile,
 	)
 
 	sendAll := func() {
 		for i := range buses {
-			lat, lng, heading := interpolate(segments, totalLen, buses[i].distance)
+			if buses[i].paused {
+				continue
+			}
+			d := buses[i].distance
+			if *clusterTogether {
+				d = baseDistance + buses[i].offset
+			}
+			lat, lng, heading := interpolate(segments, totalLen, d)
 			payload := pingPayload{
 				SessionID: buses[i].sessionID,
 				VariantID: *variantID,
 				Lat:       lat,
 				Lng:       lng,
-				Speed:     *speedMPS,
+				Speed:     effectiveSpeed,
 				Heading:   heading,
 				TS:        time.Now().UTC().Format(time.RFC3339),
 			}
@@ -139,6 +172,13 @@ func main() {
 					return
 				}
 				logger.Warn("ping request failed", "session_id", buses[i].sessionID, "error", err)
+			} else if status == http.StatusUnprocessableEntity && strings.Contains(body, `"immobile"`) {
+				buses[i].paused = true
+				logger.Warn("session paused due to immobility",
+					"session_id", buses[i].sessionID,
+					"status", status,
+					"response", strings.TrimSpace(body),
+				)
 			} else {
 				logger.Info("ping sent",
 					"session_id", buses[i].sessionID,
@@ -149,7 +189,12 @@ func main() {
 					"response", strings.TrimSpace(body),
 				)
 			}
-			buses[i].distance = math.Mod(buses[i].distance+(*speedMPS)*interval.Seconds(), totalLen)
+			if !*immobile && !*clusterTogether {
+				buses[i].distance = math.Mod(buses[i].distance+effectiveSpeed*interval.Seconds(), totalLen)
+			}
+		}
+		if !*immobile && *clusterTogether {
+			baseDistance = math.Mod(baseDistance+effectiveSpeed*interval.Seconds(), totalLen)
 		}
 	}
 
@@ -169,6 +214,9 @@ func main() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			for _, b := range buses {
+				if b.paused {
+					continue
+				}
 				if err := deleteSession(cleanupCtx, client, baseURL, b.sessionID); err != nil {
 					logger.Warn("failed to delete session on exit", "session_id", b.sessionID, "error", err)
 				} else {

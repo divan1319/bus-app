@@ -39,6 +39,20 @@ class GeoJsonSyncPage extends Page
 
     protected string $view = 'filament.pages.geo-json-sync-page';
 
+    public static function canAccess(): bool
+    {
+        $user = auth()->user();
+
+        return $user !== null && $user->canManageTransit();
+    }
+
+    public function canImport(): bool
+    {
+        $user = auth()->user();
+
+        return $user !== null && $user->canImportGeoJson();
+    }
+
     /**
      * @var array<string, mixed> | null
      */
@@ -93,6 +107,8 @@ class GeoJsonSyncPage extends Page
 
     public function importGeoJson(GeoJsonTransitService $service): void
     {
+        abort_unless($this->canImport(), 403, 'Solo un Super Admin puede importar archivos GeoJSON.');
+
         $state = $this->form->getState();
 
         $importType = (string) ($state['import_type'] ?? 'routes');

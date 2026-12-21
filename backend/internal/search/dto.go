@@ -17,7 +17,26 @@ type PlaceDTO struct {
 
 // SearchRoutesResponse is the JSON payload for GET /api/v1/search/routes.
 type SearchRoutesResponse struct {
-	Results []RouteSearchResultDTO `json:"results"`
+	Results   []RouteSearchResultDTO `json:"results"`
+	Transfers []TransferRouteDTO     `json:"transfers"`
+}
+
+// TransferPointDTO serializes the transfer location between two route legs.
+type TransferPointDTO struct {
+	Name string  `json:"name"`
+	Lat  float64 `json:"lat"`
+	Lng  float64 `json:"lng"`
+}
+
+// TransferRouteDTO serializes a 1-transfer itinerary suggestion.
+type TransferRouteDTO struct {
+	FirstLeg              RouteSearchResultDTO `json:"first_leg"`
+	SecondLeg             RouteSearchResultDTO `json:"second_leg"`
+	TransferPoint         TransferPointDTO     `json:"transfer_point"`
+	OriginWalkMeters      float64              `json:"origin_walk_meters"`
+	TransferWalkMeters    float64              `json:"transfer_walk_meters"`
+	DestinationWalkMeters float64              `json:"destination_walk_meters"`
+	TotalWalkMeters       float64              `json:"total_walk_meters"`
 }
 
 // RouteSearchResultDTO serializes a matching route variant suggestion.
@@ -51,23 +70,46 @@ func toSearchPlacesResponse(items []Place) SearchPlacesResponse {
 	return SearchPlacesResponse{Places: out}
 }
 
-func toSearchRoutesResponse(items []RouteSearchResult) SearchRoutesResponse {
+func toRouteSearchResultDTO(r RouteSearchResult) RouteSearchResultDTO {
+	return RouteSearchResultDTO{
+		VariantID:             r.VariantID,
+		RouteID:               r.RouteID,
+		RouteCode:             r.RouteCode,
+		RouteName:             r.RouteName,
+		ColorHex:              r.ColorHex,
+		Direction:             r.Direction,
+		Label:                 r.Label,
+		OriginWalkMeters:      r.OriginWalkMeters,
+		DestinationWalkMeters: r.DestinationWalkMeters,
+		TotalWalkMeters:       r.TotalWalkMeters,
+		OriginFraction:        r.OriginFraction,
+		DestinationFraction:   r.DestinationFraction,
+	}
+}
+
+func toSearchRoutesResponse(items []RouteSearchResult, transfers []TransferRouteResult) SearchRoutesResponse {
 	out := make([]RouteSearchResultDTO, 0, len(items))
 	for _, r := range items {
-		out = append(out, RouteSearchResultDTO{
-			VariantID:             r.VariantID,
-			RouteID:               r.RouteID,
-			RouteCode:             r.RouteCode,
-			RouteName:             r.RouteName,
-			ColorHex:              r.ColorHex,
-			Direction:             r.Direction,
-			Label:                 r.Label,
-			OriginWalkMeters:      r.OriginWalkMeters,
-			DestinationWalkMeters: r.DestinationWalkMeters,
-			TotalWalkMeters:       r.TotalWalkMeters,
-			OriginFraction:        r.OriginFraction,
-			DestinationFraction:   r.DestinationFraction,
+		out = append(out, toRouteSearchResultDTO(r))
+	}
+	txOut := make([]TransferRouteDTO, 0, len(transfers))
+	for _, t := range transfers {
+		txOut = append(txOut, TransferRouteDTO{
+			FirstLeg:  toRouteSearchResultDTO(t.FirstLeg),
+			SecondLeg: toRouteSearchResultDTO(t.SecondLeg),
+			TransferPoint: TransferPointDTO{
+				Name: t.TransferPoint.Name,
+				Lat:  t.TransferPoint.Lat,
+				Lng:  t.TransferPoint.Lng,
+			},
+			OriginWalkMeters:      t.OriginWalkMeters,
+			TransferWalkMeters:    t.TransferWalkMeters,
+			DestinationWalkMeters: t.DestinationWalkMeters,
+			TotalWalkMeters:       t.TotalWalkMeters,
 		})
 	}
-	return SearchRoutesResponse{Results: out}
+	return SearchRoutesResponse{
+		Results:   out,
+		Transfers: txOut,
+	}
 }

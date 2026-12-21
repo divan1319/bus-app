@@ -257,8 +257,8 @@ class FlutterMapLiveBusLayer extends StatelessWidget {
           .map(
             (bus) => Marker(
               point: LatLng(bus.position.lat, bus.position.lng),
-              width: 76,
-              height: 56,
+              width: 96,
+              height: 68,
               child: GestureDetector(
                 onTap: onBusTap == null ? null : () => onBusTap!(bus),
                 child: _LiveBusBadge(marker: bus),
@@ -366,61 +366,112 @@ class _LiveBusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-          decoration: BoxDecoration(
-            color: marker.color,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white, width: 2),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x44000000),
-                blurRadius: 6,
-                offset: Offset(0, 2),
-              ),
-            ],
+    final score = marker.confidence;
+    final (String confidenceLabel, Color dotColor, double opacity) =
+        (score != null && score >= 0.8) ||
+                (score == null && marker.reportCount >= 3)
+            ? ('Alta · ${marker.reportCount}', const Color(0xFF16A34A), 1.0)
+            : (score != null && score >= 0.5) ||
+                    (score == null && marker.reportCount == 2)
+                ? (
+                    'Media · ${marker.reportCount}',
+                    const Color(0xFFF59E0B),
+                    0.95,
+                  )
+                : (
+                    'Baja · ${marker.reportCount}',
+                    const Color(0xFF94A3B8),
+                    0.78,
+                  );
+
+    return Opacity(
+      opacity: opacity,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: marker.color,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white, width: 2),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x44000000),
+                  blurRadius: 6,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.directions_bus, color: Colors.white, size: 12),
+                const SizedBox(width: 2),
+                Flexible(
+                  child: Text(
+                    marker.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.directions_bus, color: Colors.white, size: 12),
-              const SizedBox(width: 2),
-              Flexible(
-                child: Text(
-                  marker.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          Container(
+            margin: const EdgeInsets.only(top: 1),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(
+              color: const Color(0xEEFFFFFF),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  confidenceLabel,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
+                    color: Color(0xFF0F172A),
+                    fontSize: 8,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-              ),
-            ],
-          ),
-        ),
-        if (marker.freshnessSeconds != null)
-          Container(
-            margin: const EdgeInsets.only(top: 1),
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-            decoration: BoxDecoration(
-              color: const Color(0xDDFFFFFF),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              'hace ${marker.freshnessSeconds} s',
-              style: const TextStyle(
-                color: Color(0xFF0F172A),
-                fontSize: 8,
-                fontWeight: FontWeight.w600,
-              ),
+              ],
             ),
           ),
-      ],
+          if (marker.freshnessSeconds != null)
+            Container(
+              margin: const EdgeInsets.only(top: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: const Color(0xDDFFFFFF),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                'hace ${marker.freshnessSeconds} s',
+                style: const TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontSize: 8,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

@@ -24,6 +24,7 @@ var (
 	ErrRateLimited     = errors.New("rate limited")
 	ErrVariantNotFound = errors.New("variant not found")
 	ErrOffRoute        = errors.New("off route")
+	ErrImmobile        = errors.New("immobile")
 )
 
 // ValidationError carries a human-readable validation failure reason.
@@ -63,6 +64,20 @@ func (e *OffRouteError) Error() string {
 
 func (e *OffRouteError) Unwrap() error {
 	return ErrOffRoute
+}
+
+// ImmobileError indicates a session remained stationary beyond the allowed duration.
+type ImmobileError struct {
+	StationarySeconds int
+	DistanceMeters    float64
+}
+
+func (e *ImmobileError) Error() string {
+	return fmt.Sprintf("immobile: stationary for %d seconds (moved %.1f meters)", e.StationarySeconds, e.DistanceMeters)
+}
+
+func (e *ImmobileError) Unwrap() error {
+	return ErrImmobile
 }
 
 // Stage executes a single validation, enforcement, or persistence step on a Ping.

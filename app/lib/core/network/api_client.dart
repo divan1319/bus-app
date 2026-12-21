@@ -130,25 +130,37 @@ class ApiClient {
 
     String? code;
     String? message;
+    String? status;
     double? distanceMeters;
+    int? stationarySeconds;
     int? retryAfterSeconds;
 
     if (body is Map<dynamic, dynamic>) {
+      status = body['status'] as String?;
       final errorObj = body['error'];
       if (errorObj is Map<dynamic, dynamic>) {
         code = errorObj['code'] as String?;
         message = errorObj['message'] as String?;
         distanceMeters = _toDouble(errorObj['distance_meters']);
+        stationarySeconds = _toInt(errorObj['stationary_seconds']);
         retryAfterSeconds = _toInt(errorObj['retry_after_seconds']);
       } else {
         code = body['code'] as String?;
         message = body['message'] as String?;
       }
       distanceMeters ??= _toDouble(body['distance_meters']);
+      stationarySeconds ??= _toInt(body['stationary_seconds']);
       retryAfterSeconds ??= _toInt(body['retry_after_seconds']);
     }
 
     retryAfterSeconds ??= _parseRetryAfterHeader(response?.headers);
+
+    if (statusCode == 422 && (code == 'immobile' || status == 'immobile')) {
+      return ImmobileFailure(
+        stationarySeconds: stationarySeconds ?? 0,
+        message: message ?? 'Sesión pausada por inmovilidad prolongada.',
+      );
+    }
 
     if (statusCode == 422 && (code == 'off_route' || distanceMeters != null)) {
       return OffRouteFailure(

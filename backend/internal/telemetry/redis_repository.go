@@ -122,11 +122,53 @@ func (r *RedisRepository) SavePing(ctx context.Context, p pipeline.Ping, ttl tim
 	return nil
 }
 
-// DeleteSession idempotently deletes a session and its rate-limit key, removes it
-// from its variant ZSET, and notifies subscribers on the variant Pub/Sub channel.
+// GetAnchor loads a session's immobility anchor from Redis.
+func (r *RedisRepository) GetAnchor(ctx context.Context, sessionID string) (pipeline.Anchor, bool, error) {
+	raw, err := r.client.Get(ctx, AnchorKey(sessionID)).Result()
+	if err != nil {
+		if errors.Is(err, goredis.Nil) {
+			return pipeline.Anchor{}, false, nil
+		}
+		return pipeline.Anchor{}, false, fmt.Errorf("redis get anchor: %w", err)
+	}
+	var anchor pipeline.Anchor
+	if err := json.Unmarshal([]byte(raw), &anchor); err != nil {
+		return pipeline.Anchor{}, false, fmt.Errorf("unmarshal telemetry anchor: %w", err)
+	}
+	anchor.Since = anchor.Since.UTC()
+	return anchor, true, nil
+}
+
+// SetAnchor persists a session's immobility anchor with at least sessionTTL expiration.
+func (r *RedisRepository) SetAnchor(ctx context.Context, sessionID string, anchor pipeline.Anchor, ttl time.Duration) error {
+	if ttl < r.sessionTTL {
+		ttl = r.sessionTTL
+	}
+	anchor.Since = anchor.Since.UTC()
+	payload, err := json.Marshal(anchor)
+	if err != nil {
+		return fmt.Errorf("marshal telemetry anchor: %w", err)
+	}
+	if err := r.client.Set(ctx, AnchorKey(sessionID), payload, ttl).Err(); err != nil {
+		return fmt.Errorf("redis set anchor: %w", err)
+	}
+	return nil
+}
+
+// DeleteAnchor removes a session's immobility anchor key idempotently.
+func (r *RedisRepository) DeleteAnchor(ctx context.Context, sessionID string) error {
+	if err := r.client.Del(ctx, AnchorKey(sessionID)).Err(); err != nil {
+		return fmt.Errorf("redis delete anchor: %w", err)
+	}
+	return nil
+}
+
+// DeleteSession idempotently deletes a session, its rate-limit key, and its anchor key,
+// removes it from its variant ZSET, and notifies subscribers on the variant Pub/Sub channel.
 func (r *RedisRepository) DeleteSession(ctx context.Context, sessionID string) error {
 	sessionKey := SessionKey(sessionID)
 	rateLimitKey := RateLimitKey(sessionID)
+	anchorKey := AnchorKey(sessionID)
 
 	var variantID int64
 	raw, err := r.client.Get(ctx, sessionKey).Result()
@@ -140,7 +182,7 @@ func (r *RedisRepository) DeleteSession(ctx context.Context, sessionID string) e
 	}
 
 	pipe := r.client.TxPipeline()
-	pipe.Del(ctx, sessionKey, rateLimitKey)
+	pipe.Del(ctx, sessionKey, rateLimitKey, anchorKey)
 	if variantID > 0 {
 		pipe.ZRem(ctx, VariantZSetKey(variantID), sessionID)
 		pipe.Publish(ctx, VariantChannel(variantID), "delete")

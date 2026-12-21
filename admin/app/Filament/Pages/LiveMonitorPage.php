@@ -25,29 +25,36 @@ class LiveMonitorPage extends Page
 
     public int | string | null $selectedVariantId = null;
 
+    public string $viewMode = 'clustered';
+
     /**
      * @var array{
      *     redis_available: bool,
      *     error: ?string,
      *     total_active_buses: int,
+     *     total_virtual_buses: int,
      *     active_variants: int,
-     *     buses: list<array<string, mixed>>
+     *     buses: list<array<string, mixed>>,
+     *     virtual_buses: list<array<string, mixed>>
      * }
      */
     public array $snapshot = [
         'redis_available' => true,
         'error' => null,
         'total_active_buses' => 0,
+        'total_virtual_buses' => 0,
         'active_variants' => 0,
         'buses' => [],
+        'virtual_buses' => [],
     ];
 
     /**
-     * @var array{postgres: bool, redis: bool}
+     * @var array{postgres: bool, redis: bool, go_api: bool}
      */
     public array $health = [
         'postgres' => true,
         'redis' => true,
+        'go_api' => false,
     ];
 
     public string $lastRefreshedAt = '';
@@ -73,6 +80,20 @@ class LiveMonitorPage extends Page
         $this->refreshSnapshot(dispatchEvent: true);
     }
 
+    public function updatedViewMode(): void
+    {
+        if (! in_array($this->viewMode, ['clustered', 'raw'], true)) {
+            $this->viewMode = 'clustered';
+        }
+
+        $this->dispatch(
+            'live-buses-updated',
+            buses: $this->activeBuses(),
+            selectedVariantId: $this->resolvedVariantId(),
+            viewMode: $this->viewMode,
+        );
+    }
+
     public function refreshSnapshot(bool $dispatchEvent = true): void
     {
         $service = app(TelemetryMonitorService::class);
@@ -85,10 +106,25 @@ class LiveMonitorPage extends Page
         if ($dispatchEvent) {
             $this->dispatch(
                 'live-buses-updated',
-                buses: $this->snapshot['buses'],
+                buses: $this->activeBuses(),
                 selectedVariantId: $variantId,
+                viewMode: $this->viewMode,
             );
         }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function activeBuses(): array
+    {
+        if ($this->viewMode === 'raw') {
+            return is_array($this->snapshot['buses'] ?? null) ? $this->snapshot['buses'] : [];
+        }
+
+        return is_array($this->snapshot['virtual_buses'] ?? null)
+            ? $this->snapshot['virtual_buses']
+            : (is_array($this->snapshot['buses'] ?? null) ? $this->snapshot['buses'] : []);
     }
 
     public function resolvedVariantId(): ?int

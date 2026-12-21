@@ -4,7 +4,9 @@ import 'package:bloc_test/bloc_test.dart';
 import 'package:bus_app_commuter/core/error/failure.dart';
 import 'package:bus_app_commuter/core/error/result.dart';
 import 'package:bus_app_commuter/core/location/location_service.dart';
+import 'package:bus_app_commuter/core/network/backoff_policy.dart';
 import 'package:bus_app_commuter/features/trip_tracking/domain/repositories/telemetry_repository.dart';
+import 'package:bus_app_commuter/features/trip_tracking/domain/services/background_tracking_service.dart';
 import 'package:bus_app_commuter/features/trip_tracking/presentation/bloc/trip_tracking_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -12,6 +14,44 @@ import 'package:mocktail/mocktail.dart';
 class _MockLocationService extends Mock implements LocationService {}
 
 class _MockTelemetryRepository extends Mock implements TelemetryRepository {}
+
+class _FakeBackgroundTrackingService implements BackgroundTrackingService {
+  int startCalls = 0;
+  int stopCalls = 0;
+  final List<String> notificationContents = [];
+  bool _running = false;
+
+  @override
+  bool get isRunning => _running;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<bool> startTracking({
+    required String sessionId,
+    required int variantId,
+    required String apiBaseUrl,
+  }) async {
+    startCalls++;
+    _running = true;
+    return true;
+  }
+
+  @override
+  Future<void> updateNotification({
+    required String title,
+    required String content,
+  }) async {
+    notificationContents.add(content);
+  }
+
+  @override
+  Future<void> stopTracking() async {
+    stopCalls++;
+    _running = false;
+  }
+}
 
 LocationPoint _samplePoint({
   required DateTime ts,
@@ -30,6 +70,7 @@ LocationPoint _samplePoint({
 void main() {
   late _MockLocationService locationService;
   late _MockTelemetryRepository telemetryRepository;
+  late _FakeBackgroundTrackingService backgroundService;
   late StreamController<LocationPoint> positionController;
   late bool streamCancelled;
   late DateTime fakeNow;
@@ -37,6 +78,7 @@ void main() {
   setUp(() {
     locationService = _MockLocationService();
     telemetryRepository = _MockTelemetryRepository();
+    backgroundService = _FakeBackgroundTrackingService();
     streamCancelled = false;
     fakeNow = DateTime.utc(2026, 12, 20, 12, 0, 0);
 
@@ -59,10 +101,18 @@ void main() {
 
   TripTrackingBloc buildBloc({
     Duration minPingInterval = const Duration(seconds: 10),
+    BackoffPolicy? backoffPolicy,
   }) {
     return TripTrackingBloc(
       locationService: locationService,
       telemetryRepository: telemetryRepository,
+      backgroundTrackingService: backgroundService,
+      backoffPolicy: backoffPolicy ??
+          BackoffPolicy(
+            initialDelay: const Duration(milliseconds: 30),
+            maxDelay: const Duration(milliseconds: 120),
+          ),
+      apiBaseUrl: 'http://localhost:8080',
       minPingInterval: minPingInterval,
       sessionIdGenerator: () => 'session-uuid-1234',
       clock: () => fakeNow,
@@ -86,7 +136,7 @@ void main() {
     );
 
     test(
-      'idle -> requestingPermission -> active -> pausedOffRoute cancels GPS stream',
+      'idle -> requestingPermission -> active -> pausedOffRoute cancels GPS stream and stops background service',
       () async {
         when(() => locationService.requestPermission())
             .thenAnswer((_) async => LocationPermissionStatus.granted);
@@ -117,8 +167,10 @@ void main() {
             sessionId: 'session-uuid-1234',
             variantId: 7,
             pingsSent: 0,
+            backgroundActive: true,
           ),
         ]);
+        expect(backgroundService.startCalls, 1);
 
         positionController.add(_samplePoint(ts: fakeNow));
         await pumpEventQueue();
@@ -128,6 +180,7 @@ void main() {
           const TripPausedOffRoute(variantId: 7, distanceMeters: 162.4),
         );
         expect(streamCancelled, isTrue);
+        expect(backgroundService.isRunning, isFalse);
 
         await sub.cancel();
         await bloc.close();
@@ -135,7 +188,102 @@ void main() {
     );
 
     test(
-      'active -> stopped calls stopSession once and cancels GPS stream',
+      'ImmobileFailure transitions to TripPausedImmobile and stops stream & background service',
+      () async {
+        when(() => locationService.requestPermission())
+            .thenAnswer((_) async => LocationPermissionStatus.granted);
+        when(
+          () => telemetryRepository.sendPing(
+            sessionId: any(named: 'sessionId'),
+            variantId: any(named: 'variantId'),
+            lat: any(named: 'lat'),
+            lng: any(named: 'lng'),
+            speed: any(named: 'speed'),
+            heading: any(named: 'heading'),
+            timestamp: any(named: 'timestamp'),
+          ),
+        ).thenAnswer(
+          (_) async =>
+              const Err<void>(ImmobileFailure(stationarySeconds: 185)),
+        );
+
+        final bloc = buildBloc();
+        bloc.add(const TripStartRequested(5));
+        await pumpEventQueue();
+
+        expect(backgroundService.isRunning, isTrue);
+
+        positionController.add(_samplePoint(ts: fakeNow));
+        await pumpEventQueue();
+
+        expect(
+          bloc.state,
+          const TripPausedImmobile(variantId: 5, stationarySeconds: 185),
+        );
+        expect(streamCancelled, isTrue);
+        expect(backgroundService.isRunning, isFalse);
+
+        await bloc.close();
+      },
+    );
+
+    test(
+      'NetworkFailure keeps TripActive alive, retries with backoff, and recovers on success',
+      () async {
+        when(() => locationService.requestPermission())
+            .thenAnswer((_) async => LocationPermissionStatus.granted);
+        var pingAttempts = 0;
+        when(
+          () => telemetryRepository.sendPing(
+            sessionId: any(named: 'sessionId'),
+            variantId: any(named: 'variantId'),
+            lat: any(named: 'lat'),
+            lng: any(named: 'lng'),
+            speed: any(named: 'speed'),
+            heading: any(named: 'heading'),
+            timestamp: any(named: 'timestamp'),
+          ),
+        ).thenAnswer((_) async {
+          pingAttempts++;
+          if (pingAttempts == 1) {
+            return const Err<void>(NetworkFailure());
+          }
+          return const Success<void>(null);
+        });
+
+        final bloc = buildBloc();
+        bloc.add(const TripStartRequested(4));
+        await pumpEventQueue();
+
+        positionController.add(_samplePoint(ts: fakeNow));
+        await pumpEventQueue();
+
+        expect(bloc.state, isA<TripActive>());
+        final reconnecting = bloc.state as TripActive;
+        expect(reconnecting.isReconnecting, isTrue);
+        expect(reconnecting.reconnectAttempt, 1);
+        expect(streamCancelled, isFalse);
+
+        // Wait for backoff retry timer to fire and succeed.
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await pumpEventQueue();
+
+        expect(pingAttempts, 2);
+        final recovered = bloc.state as TripActive;
+        expect(recovered.isReconnecting, isFalse);
+        expect(recovered.reconnectAttempt, 0);
+        expect(recovered.pingsSent, 1);
+        expect(
+          backgroundService.notificationContents,
+          contains('Viaje anónimo activo · 1 reporte'),
+        );
+
+        await bloc.close();
+      },
+    );
+
+    test(
+      'active -> stopped calls stopSession once, cancels GPS stream, and stops background service',
       () async {
         when(() => locationService.requestPermission())
             .thenAnswer((_) async => LocationPermissionStatus.granted);
@@ -147,12 +295,14 @@ void main() {
         await pumpEventQueue();
 
         expect(bloc.state, isA<TripActive>());
+        expect(backgroundService.isRunning, isTrue);
 
         bloc.add(const TripStopRequested());
         await pumpEventQueue();
 
         expect(bloc.state, const TripStopped());
         expect(streamCancelled, isTrue);
+        expect(backgroundService.isRunning, isFalse);
         verify(() => telemetryRepository.stopSession('session-uuid-1234'))
             .called(1);
 
@@ -161,7 +311,7 @@ void main() {
     );
 
     test(
-      'throttles pings to minimum 10s interval',
+      'throttles pings to minimum 10s interval and updates foreground notification',
       () async {
         when(() => locationService.requestPermission())
             .thenAnswer((_) async => LocationPermissionStatus.granted);
@@ -220,6 +370,10 @@ void main() {
         ).called(1);
 
         expect((bloc.state as TripActive).pingsSent, 2);
+        expect(
+          backgroundService.notificationContents.last,
+          'Viaje anónimo activo · 2 reportes',
+        );
 
         await bloc.close();
       },
@@ -260,17 +414,47 @@ void main() {
       },
     );
 
-    test('close() cancels active GPS StreamSubscription', () async {
+    test('close() cancels active GPS subscription, retry timer, and background service',
+        () async {
       when(() => locationService.requestPermission())
           .thenAnswer((_) async => LocationPermissionStatus.granted);
+      var pingCalls = 0;
+      when(
+        () => telemetryRepository.sendPing(
+          sessionId: any(named: 'sessionId'),
+          variantId: any(named: 'variantId'),
+          lat: any(named: 'lat'),
+          lng: any(named: 'lng'),
+          speed: any(named: 'speed'),
+          heading: any(named: 'heading'),
+          timestamp: any(named: 'timestamp'),
+        ),
+      ).thenAnswer((_) async {
+        pingCalls++;
+        return const Err<void>(NetworkFailure());
+      });
 
-      final bloc = buildBloc();
+      final bloc = buildBloc(
+        backoffPolicy: BackoffPolicy(
+          initialDelay: const Duration(milliseconds: 50),
+          maxDelay: const Duration(milliseconds: 50),
+        ),
+      );
       bloc.add(const TripStartRequested(1));
       await pumpEventQueue();
 
+      positionController.add(_samplePoint(ts: fakeNow));
+      await pumpEventQueue();
+      expect(pingCalls, 1);
       expect(streamCancelled, isFalse);
+
       await bloc.close();
       expect(streamCancelled, isTrue);
+      expect(backgroundService.isRunning, isFalse);
+
+      // Ensure pending retry timer was cancelled and never fires after close().
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(pingCalls, 1);
     });
   });
 }

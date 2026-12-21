@@ -53,29 +53,40 @@
             heading="Importar GeoJSON"
             description="Carga idempotente hacia PostgreSQL / PostGIS. Los registros existentes se actualizan sin duplicarse."
         >
-            <form wire:submit="importGeoJson" style="display: flex; flex-direction: column; gap: 1.25rem;">
-                {{ $this->form }}
+            @if ($this->canImport())
+                <form wire:submit="importGeoJson" style="display: flex; flex-direction: column; gap: 1.25rem;">
+                    {{ $this->form }}
 
-                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;">
-                    <x-filament::button
-                        type="submit"
-                        icon="heroicon-o-arrow-up-tray"
-                        wire:loading.attr="disabled"
-                        wire:target="importGeoJson"
-                    >
-                        Importar GeoJSON
-                    </x-filament::button>
-                </div>
-
-                @if ($lastImportSummary)
-                    <div class="ba-sync-summary">
-                        <div style="font-weight: 700; margin-bottom: 0.25rem;">
-                            Última importación exitosa ({{ $lastImportSummary['imported_at'] }})
-                        </div>
-                        <div>{{ $lastImportSummary['message'] }}</div>
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;">
+                        <x-filament::button
+                            type="submit"
+                            icon="heroicon-o-arrow-up-tray"
+                            wire:loading.attr="disabled"
+                            wire:target="importGeoJson"
+                        >
+                            Importar GeoJSON
+                        </x-filament::button>
                     </div>
-                @endif
-            </form>
+
+                    @if ($lastImportSummary)
+                        <div class="ba-sync-summary">
+                            <div style="font-weight: 700; margin-bottom: 0.25rem;">
+                                Última importación exitosa ({{ $lastImportSummary['imported_at'] }})
+                            </div>
+                            <div>{{ $lastImportSummary['message'] }}</div>
+                        </div>
+                    @endif
+                </form>
+            @else
+                <div style="border-radius: 0.75rem; border: 1px solid rgba(217, 119, 6, 0.4); background: rgba(245, 158, 11, 0.1); padding: 1rem; font-size: 0.875rem; line-height: 1.5;">
+                    <div style="font-weight: 700; margin-bottom: 0.25rem;">
+                        Importación restringida a Super Admin
+                    </div>
+                    <div>
+                        Tu rol actual permite exportar la red de transporte en formato GeoJSON, pero la importación masiva requiere permisos de Super Admin.
+                    </div>
+                </div>
+            @endif
         </x-filament::section>
 
         <x-filament::section

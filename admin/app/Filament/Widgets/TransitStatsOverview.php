@@ -36,18 +36,19 @@ class TransitStatsOverview extends StatsOverviewWidget
 
         $snapshot = app(TelemetryMonitorService::class)->getSnapshot();
         $redisAvailable = (bool) ($snapshot['redis_available'] ?? false);
-        $activeBuses = (int) ($snapshot['total_active_buses'] ?? 0);
+        $rawBuses = (int) ($snapshot['total_active_buses'] ?? 0);
+        $virtualBuses = (int) ($snapshot['total_virtual_buses'] ?? $rawBuses);
         $activeTelemetryVariants = (int) ($snapshot['active_variants'] ?? 0);
 
         $liveBusStat = $redisAvailable
-            ? Stat::make('Buses en vivo', $activeBuses)
+            ? Stat::make('Buses en vivo', $virtualBuses)
                 ->description(
-                    $activeBuses > 0
-                        ? "Redis conectado · {$activeTelemetryVariants} variante(s) con señal"
+                    $rawBuses > 0
+                        ? "Redis conectado · {$rawBuses} sesión(es) en {$activeTelemetryVariants} variante(s)"
                         : 'Redis conectado · Sin transmisión activa'
                 )
                 ->descriptionIcon(Heroicon::OutlinedSignal)
-                ->color($activeBuses > 0 ? 'success' : 'gray')
+                ->color($virtualBuses > 0 ? 'success' : 'gray')
                 ->url(LiveMonitorPage::getUrl())
             : Stat::make('Buses en vivo', '—')
                 ->description('Redis no disponible')
