@@ -94,6 +94,7 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
   StreamSubscription<LocationPoint>? _userLocationSubscription;
   GeoPoint? _userLocation;
   bool _isSearchOpen = false;
+  bool _reopenSearchAfterMapPick = false;
   int? _lastFittedVariantId;
   int? _selectedStopId;
   _MapCallout? _callout;
@@ -325,18 +326,22 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
           },
         ),
         BlocListener<RouteSearchBloc, RouteSearchState>(
-          listenWhen: (prev, curr) =>
-              prev.mapPickMode != curr.mapPickMode ||
-              (prev.origin != curr.origin &&
-                  curr.origin != null &&
-                  curr.destination != null) ||
-              (prev.destination != curr.destination &&
-                  curr.origin != null &&
-                  curr.destination != null),
+          listenWhen: (prev, curr) {
+            final finishedPickingPoint =
+                prev.mapPickMode != MapPickMode.none &&
+                    curr.mapPickMode == MapPickMode.none &&
+                    (_reopenSearchAfterMapPick ||
+                        prev.origin != curr.origin ||
+                        prev.destination != curr.destination);
+            final completedBothPoints =
+                (prev.origin != curr.origin ||
+                        prev.destination != curr.destination) &&
+                    curr.hasBothPoints;
+            return finishedPickingPoint || completedBothPoints;
+          },
           listener: (context, state) {
-            if (state.mapPickMode == MapPickMode.none &&
-                state.hasBothPoints &&
-                !_isSearchOpen) {
+            _reopenSearchAfterMapPick = false;
+            if (state.mapPickMode == MapPickMode.none && !_isSearchOpen) {
               setState(() {
                 _isSearchOpen = true;
               });
@@ -544,6 +549,7 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
       onTap: searchState.mapPickMode != MapPickMode.none
           ? (point) {
               HapticFeedback.lightImpact();
+              _reopenSearchAfterMapPick = true;
               context.read<RouteSearchBloc>().add(SearchMapPointPicked(point));
             }
           : (_) {
@@ -598,9 +604,15 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
     final searchState = context.watch<RouteSearchBloc>().state;
     final themeCubit = _maybeWatchThemeCubit(context);
     final colorScheme = Theme.of(context).colorScheme;
+    final hasAnyPoint =
+        searchState.origin != null || searchState.destination != null;
     final summary = searchState.hasBothPoints
         ? '${searchState.origin!.label} → ${searchState.destination!.label}'
-        : '¿A dónde vas? Buscar rutas';
+        : searchState.origin != null
+            ? '${searchState.origin!.label} → ¿A dónde vas?'
+            : searchState.destination != null
+                ? 'Origen → ${searchState.destination!.label}'
+                : '¿A dónde vas? Buscar rutas';
     final totalResults =
         searchState.suggestions.length + searchState.transfers.length;
 
@@ -628,10 +640,9 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: searchState.hasBothPoints
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: searchState.hasBothPoints
+                          fontWeight:
+                              hasAnyPoint ? FontWeight.w600 : FontWeight.w500,
+                          color: hasAnyPoint
                               ? colorScheme.onSurface
                               : colorScheme.onSurfaceVariant,
                         ),
@@ -727,11 +738,14 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
                             foregroundColor: colorScheme.onInverseSurface,
                             visualDensity: VisualDensity.compact,
                           ),
-                          onPressed: () => context.read<RouteSearchBloc>().add(
-                                const SearchMapPickModeChanged(
-                                  MapPickMode.none,
-                                ),
-                              ),
+                          onPressed: () {
+                            _reopenSearchAfterMapPick = false;
+                            context.read<RouteSearchBloc>().add(
+                                  const SearchMapPickModeChanged(
+                                    MapPickMode.none,
+                                  ),
+                                );
+                          },
                           child: const Text('Cancelar'),
                         ),
                       ],

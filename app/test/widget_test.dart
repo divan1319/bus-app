@@ -603,6 +603,85 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Viaje pausado por inmovilidad'), findsOneWidget);
   });
+
+  testWidgets(
+      'HomeMapScreen reopens route search automatically after picking origin on map, but not on cancel',
+      (tester) async {
+    final routesRepo = _FakeRoutesRepository();
+    final locationService = _FakeLocationService();
+    final searchBloc = RouteSearchBloc(
+      searchPlaces: SearchPlaces(routesRepo),
+      searchDirectRoutes: SearchDirectRoutes(routesRepo),
+    );
+    addTearDown(searchBloc.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MultiBlocProvider(
+          providers: [
+            BlocProvider<RoutesCubit>(
+              create: (_) => RoutesCubit(
+                getRoutes: GetRoutes(routesRepo),
+                getVariantDetail: GetVariantDetail(routesRepo),
+              ),
+            ),
+            BlocProvider<RouteSearchBloc>.value(value: searchBloc),
+            BlocProvider<LiveBusesCubit>(
+              create: (_) => LiveBusesCubit(
+                repository: _FakeLiveBusesRepository(),
+              ),
+            ),
+            BlocProvider<TripTrackingBloc>(
+              create: (_) => TripTrackingBloc(
+                locationService: locationService,
+                telemetryRepository: _FakeTelemetryRepository(),
+              ),
+            ),
+          ],
+          child: HomeMapScreen(
+            appConfig: AppConfig.fromEnvironment(),
+            locationService: locationService,
+            tileProvider: _MemoryTileProvider(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    // Open search card and activate map pick mode for Origin.
+    await tester.tap(find.text('¿A dónde vas? Buscar rutas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Buscar ruta'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Elegir Origen en el mapa'));
+    await tester.pumpAndSettle();
+    expect(find.text('Buscar ruta'), findsNothing);
+    expect(find.text('Toca el mapa para marcar tu origen'), findsOneWidget);
+
+    // Pick origin on the map -> search card should reopen automatically with Origin filled.
+    searchBloc.add(
+      const SearchMapPointPicked(GeoPoint(lat: 13.6695, lng: -89.1921)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Buscar ruta'), findsOneWidget);
+    expect(find.text('Origen (13.6695, -89.1921)'), findsOneWidget);
+
+    // Activate map pick mode for Destination, then cancel -> search card stays closed
+    // and closed pill summarizes the already selected Origin.
+    await tester.tap(find.byTooltip('Elegir Destino en el mapa'));
+    await tester.pumpAndSettle();
+    expect(find.text('Buscar ruta'), findsNothing);
+    expect(find.text('Toca el mapa para marcar tu destino'), findsOneWidget);
+
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Buscar ruta'), findsNothing);
+    expect(
+      find.text('Origen (13.6695, -89.1921) → ¿A dónde vas?'),
+      findsOneWidget,
+    );
+  });
 }
 
 class _FakeRoutesWithStopsRepository extends _FakeRoutesRepository {
