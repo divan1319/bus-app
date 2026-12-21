@@ -45,3 +45,13 @@ app/ios/Runner/GeneratedPluginRegistrant.*
 *.swo
 .DS_Store
 Thumbs.db
+
+# Laravel / Filament Admin Panel
+admin/.env
+admin/vendor/
+admin/node_modules/
+admin/public/build/
+admin/storage/*.key
+admin/bootstrap/cache/*.php
+!admin/bootstrap/cache/.gitignore
+admin/.phpunit.result.cache
