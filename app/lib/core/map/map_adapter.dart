@@ -8,11 +8,16 @@ typedef LiveBusLayerBuilder = Widget Function(BuildContext context);
 
 /// Imperative camera controls exposed by a [MapAdapter] implementation.
 abstract interface class MapAdapterController {
-  void moveTo(GeoPoint center, {double? zoom});
+  void moveTo(
+    GeoPoint center, {
+    double? zoom,
+    bool animate = true,
+  });
 
   void fitBounds(
     List<GeoPoint> points, {
     EdgeInsets padding = const EdgeInsets.all(48),
+    bool animate = true,
   });
 }
 

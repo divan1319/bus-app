@@ -16,29 +16,57 @@ import '../../features/trip_tracking/domain/repositories/telemetry_repository.da
 import '../../features/trip_tracking/domain/services/background_tracking_service.dart';
 import '../../features/trip_tracking/presentation/bloc/trip_tracking_bloc.dart';
 import 'package:get_it/get_it.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart';
 import '../location/geolocator_location_service.dart';
 import '../location/location_service.dart';
 import '../network/api_client.dart';
 import '../network/sse_client.dart';
+import '../theme/theme_mode_cubit.dart';
+import '../theme/theme_preferences_storage.dart';
 
 /// Shared service locator instance for core and feature dependencies.
 final GetIt sl = GetIt.instance;
 
 /// Registers both core singletons and feature dependencies.
-void configureDependencies({AppConfig? config}) {
-  configureCoreDependencies(config: config);
+void configureDependencies({
+  AppConfig? config,
+  ThemeMode initialThemeMode = ThemeMode.system,
+  ThemePreferencesStorage? themeStorage,
+}) {
+  configureCoreDependencies(
+    config: config,
+    initialThemeMode: initialThemeMode,
+    themeStorage: themeStorage,
+  );
   configureFeatureDependencies();
 }
 
 /// Registers core singletons. Safe to call once at startup (or after
 /// [resetDependencies] in tests).
-void configureCoreDependencies({AppConfig? config}) {
+void configureCoreDependencies({
+  AppConfig? config,
+  ThemeMode initialThemeMode = ThemeMode.system,
+  ThemePreferencesStorage? themeStorage,
+}) {
   final resolvedConfig = config ?? AppConfig.fromEnvironment();
 
   if (!sl.isRegistered<AppConfig>()) {
     sl.registerSingleton<AppConfig>(resolvedConfig);
+  }
+  if (!sl.isRegistered<ThemePreferencesStorage>()) {
+    sl.registerLazySingleton<ThemePreferencesStorage>(
+      () => themeStorage ?? SharedPreferencesThemeStorage(),
+    );
+  }
+  if (!sl.isRegistered<ThemeModeCubit>()) {
+    sl.registerSingleton<ThemeModeCubit>(
+      ThemeModeCubit(
+        storage: sl<ThemePreferencesStorage>(),
+        initialMode: initialThemeMode,
+      ),
+    );
   }
   if (!sl.isRegistered<ApiClient>()) {
     sl.registerLazySingleton<ApiClient>(

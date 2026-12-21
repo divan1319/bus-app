@@ -7,11 +7,15 @@ import 'package:bus_app_commuter/core/location/location_service.dart';
 import 'package:bus_app_commuter/core/map/flutter_map_adapter.dart';
 import 'package:bus_app_commuter/core/map/map_models.dart';
 import 'package:bus_app_commuter/core/network/api_client.dart';
+import 'package:bus_app_commuter/core/theme/app_theme.dart';
+import 'package:bus_app_commuter/core/theme/theme_mode_cubit.dart';
+import 'package:bus_app_commuter/core/theme/theme_preferences_storage.dart';
 import 'package:bus_app_commuter/features/live_map/domain/entities/live_bus.dart';
 import 'package:bus_app_commuter/features/live_map/domain/repositories/live_buses_repository.dart';
 import 'package:bus_app_commuter/features/live_map/presentation/bloc/live_buses_cubit.dart';
 import 'package:bus_app_commuter/features/live_map/presentation/screens/home_map_screen.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/bus_route.dart';
+import 'package:bus_app_commuter/features/routes/domain/entities/bus_stop.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/place_result.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_search_bundle.dart';
 import 'package:bus_app_commuter/features/routes/domain/entities/route_suggestion.dart';
@@ -26,6 +30,7 @@ import 'package:bus_app_commuter/features/routes/presentation/bloc/route_search_
 import 'package:bus_app_commuter/features/routes/presentation/bloc/routes_cubit.dart';
 import 'package:bus_app_commuter/features/trip_tracking/domain/repositories/telemetry_repository.dart';
 import 'package:bus_app_commuter/features/trip_tracking/presentation/bloc/trip_tracking_bloc.dart';
+import 'package:bus_app_commuter/features/trip_tracking/presentation/widgets/trip_tracking_bar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -406,4 +411,238 @@ void main() {
     expect(config.defaultZoom, 13.5);
     expect(config.tileUrl, AppConfig.defaultTileUrl);
   });
+
+  testWidgets('HomeMapScreen toggles theme mode persistently and supports dark mode',
+      (tester) async {
+    final routesRepo = _FakeRoutesRepository();
+    final locationService = _FakeLocationService();
+    final themeStorage = InMemoryThemeStorage();
+    final themeCubit = ThemeModeCubit(storage: themeStorage);
+    addTearDown(themeCubit.close);
+
+    await tester.pumpWidget(
+      BlocProvider<ThemeModeCubit>.value(
+        value: themeCubit,
+        child: BlocBuilder<ThemeModeCubit, ThemeMode>(
+          builder: (context, mode) {
+            return MaterialApp(
+              themeMode: mode,
+              theme: AppTheme.light,
+              darkTheme: AppTheme.dark,
+              home: MultiBlocProvider(
+                providers: [
+                  BlocProvider<RoutesCubit>(
+                    create: (_) => RoutesCubit(
+                      getRoutes: GetRoutes(routesRepo),
+                      getVariantDetail: GetVariantDetail(routesRepo),
+                    ),
+                  ),
+                  BlocProvider<RouteSearchBloc>(
+                    create: (_) => RouteSearchBloc(
+                      searchPlaces: SearchPlaces(routesRepo),
+                      searchDirectRoutes: SearchDirectRoutes(routesRepo),
+                    ),
+                  ),
+                  BlocProvider<LiveBusesCubit>(
+                    create: (_) => LiveBusesCubit(
+                      repository: _FakeLiveBusesRepository(),
+                    ),
+                  ),
+                  BlocProvider<TripTrackingBloc>(
+                    create: (_) => TripTrackingBloc(
+                      locationService: locationService,
+                      telemetryRepository: _FakeTelemetryRepository(),
+                    ),
+                  ),
+                ],
+                child: HomeMapScreen(
+                  appConfig: AppConfig.fromEnvironment(),
+                  locationService: locationService,
+                  tileProvider: _MemoryTileProvider(),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byIcon(Icons.brightness_auto_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.brightness_auto_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(themeCubit.state, ThemeMode.light);
+    expect(themeStorage.storedMode, ThemeMode.light);
+
+    await tester.tap(find.byIcon(Icons.light_mode_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(themeCubit.state, ThemeMode.dark);
+    expect(themeStorage.storedMode, ThemeMode.dark);
+    expect(find.byIcon(Icons.dark_mode_rounded), findsOneWidget);
+  });
+
+  testWidgets(
+      'Selecting a route shows focused detail view with stop timeline and floating callout',
+      (tester) async {
+    final routesRepo = _FakeRoutesWithStopsRepository();
+    final locationService = _FakeLocationService();
+    final routesCubit = RoutesCubit(
+      getRoutes: GetRoutes(routesRepo),
+      getVariantDetail: GetVariantDetail(routesRepo),
+    );
+    addTearDown(routesCubit.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark,
+        home: MultiBlocProvider(
+          providers: [
+            BlocProvider<RoutesCubit>.value(value: routesCubit),
+            BlocProvider<RouteSearchBloc>(
+              create: (_) => RouteSearchBloc(
+                searchPlaces: SearchPlaces(routesRepo),
+                searchDirectRoutes: SearchDirectRoutes(routesRepo),
+              ),
+            ),
+            BlocProvider<LiveBusesCubit>(
+              create: (_) => LiveBusesCubit(
+                repository: _FakeLiveBusesRepository(),
+              ),
+            ),
+            BlocProvider<TripTrackingBloc>(
+              create: (_) => TripTrackingBloc(
+                locationService: locationService,
+                telemetryRepository: _FakeTelemetryRepository(),
+              ),
+            ),
+          ],
+          child: HomeMapScreen(
+            appConfig: AppConfig.fromEnvironment(),
+            locationService: locationService,
+            tileProvider: _MemoryTileProvider(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await routesCubit.selectRoute(routesCubit.state.routes.first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+
+    expect(find.text('Centro - Salvador del Mundo'), findsOneWidget);
+    expect(find.text('Iniciar viaje (anónimo)'), findsOneWidget);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -260));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Paradas (2)'), findsOneWidget);
+    expect(find.text('Plaza Salvador del Mundo'), findsOneWidget);
+
+    await tester.tap(find.text('Plaza Salvador del Mundo'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Frente al monumento'), findsWidgets);
+  });
+
+  testWidgets('TripTrackingBar renders active and warning states cleanly in dark mode',
+      (tester) async {
+    final bloc = TripTrackingBloc(
+      locationService: _FakeLocationService(),
+      telemetryRepository: _FakeTelemetryRepository(),
+    );
+    addTearDown(bloc.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: BlocProvider<TripTrackingBloc>.value(
+            value: bloc,
+            child: const TripTrackingBar(
+              selectedVariantId: 1,
+              selectedVariantLabel: 'Ruta 42 (Ida)',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Iniciar viaje (anónimo)'), findsOneWidget);
+
+    bloc.emit(
+      const TripActive(
+        sessionId: 'sess-1',
+        variantId: 1,
+        pingsSent: 4,
+        backgroundActive: true,
+        isReconnecting: true,
+        reconnectAttempt: 2,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Ruta 42 (Ida)'), findsOneWidget);
+    expect(find.text('Detener'), findsOneWidget);
+    expect(find.text('Sin red · reintentando (#2)'), findsOneWidget);
+
+    bloc.emit(const TripPausedOffRoute(variantId: 1, distanceMeters: 210));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Viaje pausado: fuera de ruta'), findsOneWidget);
+
+    bloc.emit(const TripPausedImmobile(variantId: 1, stationarySeconds: 180));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Viaje pausado por inmovilidad'), findsOneWidget);
+  });
+}
+
+class _FakeRoutesWithStopsRepository extends _FakeRoutesRepository {
+  @override
+  Future<Result<RouteVariantDetail>> getVariantDetail(int variantId) async {
+    return Success(
+      RouteVariantDetail(
+        id: variantId,
+        routeId: 1,
+        routeCode: '42',
+        routeName: 'Centro - Salvador del Mundo',
+        colorHex: '#1D4ED8',
+        direction: variantId == 2
+            ? RouteDirection.inbound
+            : RouteDirection.outbound,
+        label: 'Hacia Salvador del Mundo',
+        isActive: true,
+        points: const [
+          GeoPoint(lat: 13.6970, lng: -89.2182),
+          GeoPoint(lat: 13.6985, lng: -89.2240),
+        ],
+        stops: const [
+          BusStop(
+            id: 10,
+            name: 'Parque Cuscatlán',
+            lat: 13.6970,
+            lng: -89.2182,
+            sequenceOrder: 1,
+            referenceNote: 'Costado norte',
+          ),
+          BusStop(
+            id: 11,
+            name: 'Plaza Salvador del Mundo',
+            lat: 13.6985,
+            lng: -89.2240,
+            sequenceOrder: 2,
+            referenceNote: 'Frente al monumento',
+          ),
+        ],
+      ),
+    );
+  }
 }
