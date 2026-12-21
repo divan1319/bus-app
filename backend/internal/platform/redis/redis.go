@@ -2,16 +2,23 @@ package redis
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// NewClient constructs a configured go-redis client.
+// NewClient constructs a configured go-redis client without TLS.
 // Call Health to verify reachability.
 func NewClient(addr, password string, db int) *goredis.Client {
-	return goredis.NewClient(&goredis.Options{
+	return NewClientWithTLS(addr, password, db, false)
+}
+
+// NewClientWithTLS constructs a configured go-redis client with optional TLS.
+// Call Health to verify reachability.
+func NewClientWithTLS(addr, password string, db int, useTLS bool) *goredis.Client {
+	opts := &goredis.Options{
 		Addr:         addr,
 		Password:     password,
 		DB:           db,
@@ -19,7 +26,13 @@ func NewClient(addr, password string, db int) *goredis.Client {
 		ReadTimeout:  3 * time.Second,
 		WriteTimeout: 3 * time.Second,
 		PoolSize:     20,
-	})
+	}
+	if useTLS {
+		opts.TLSConfig = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		}
+	}
+	return goredis.NewClient(opts)
 }
 
 // Health verifies connectivity to Redis via PING.

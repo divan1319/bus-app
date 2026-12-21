@@ -13,8 +13,21 @@ backend/simulator
 
 # Environment and secrets
 .env
+.env.prod
 backend/.env
+deploy/*.env
+deploy/backups/
 *.local
+
+# Mobile signing keys & credentials
+app/android/key.properties
+app/android/app/*.jks
+app/android/app/*.keystore
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
 
 # Flutter / Dart build artifacts
 app/.dart_tool/

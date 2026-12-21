@@ -303,8 +303,8 @@ chmod 600 .env.prod
 
 Edita `.env.prod` con `nano .env.prod` y genera secretos fuertes:
 ```bash
-# Generar contraseñas aleatorias seguras (ejecuta 1 por cada secreto)
-openssl rand -base64 32
+# Generar contraseñas URL-safe para Postgres/Redis (evita `/` o `+` en DATABASE_URL)
+openssl rand -hex 24
 
 # Generar APP_KEY para Laravel (formato base64:...)
 echo "base64:$(openssl rand -base64 32)"

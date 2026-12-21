@@ -66,7 +66,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	redisClient := redis.NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+	redisClient := redis.NewClientWithTLS(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB, cfg.RedisTLS)
 	defer func() {
 		if err := redisClient.Close(); err != nil {
 			logger.Warn("redis close error", "error", err)

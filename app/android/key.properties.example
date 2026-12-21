@@ -1,0 +1,7 @@
+# Copy this file to `app/android/key.properties` (ignored by Git)
+# and fill in the values from your `keytool` upload keystore.
+# `storeFile` accepts an absolute path or a path relative to `app/android/app/`.
+storePassword=CAMBIAR_PASSWORD_KEYSTORE
+keyPassword=CAMBIAR_PASSWORD_LLAVE
+keyAlias=upload
+storeFile=/ruta/segura/fuera/del/repo/busapp-upload-keystore.jks

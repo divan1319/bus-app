@@ -1,0 +1,178 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: busapp-prod-postgres
+    restart: unless-stopped
+    shm_size: 256mb
+    mem_limit: 1g
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-busapp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-busapp}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=100
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - busapp-internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    container_name: busapp-prod-redis
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 192mb --maxmemory-policy volatile-ttl --save "" --appendonly no
+    networks:
+      - busapp-internal
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: busapp-prod-api
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-busapp}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-busapp}?sslmode=disable}
+      REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_TLS: ${REDIS_TLS:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://${ADMIN_DOMAIN:?ADMIN_DOMAIN is required}}
+      PING_MIN_INTERVAL_SECONDS: ${PING_MIN_INTERVAL_SECONDS:-10}
+      CORRIDOR_MAX_METERS: ${CORRIDOR_MAX_METERS:-100}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-120}
+      IMMOBILITY_MAX_SECONDS: ${IMMOBILITY_MAX_SECONDS:-180}
+      IMMOBILITY_MIN_MOVE_METERS: ${IMMOBILITY_MIN_MOVE_METERS:-25}
+      CLUSTER_MAX_DISTANCE_METERS: ${CLUSTER_MAX_DISTANCE_METERS:-60}
+      CLUSTER_MAX_HEADING_DIFF_DEGREES: ${CLUSTER_MAX_HEADING_DIFF_DEGREES:-45}
+      CLUSTER_MAX_SPEED_DIFF_MPS: ${CLUSTER_MAX_SPEED_DIFF_MPS:-5}
+      TRANSFER_MAX_WALK_METERS: ${TRANSFER_MAX_WALK_METERS:-350}
+      PHOTON_BASE_URL: ${PHOTON_BASE_URL:-}
+      PHOTON_CACHE_TTL_SECONDS: ${PHOTON_CACHE_TTL_SECONDS:-3600}
+      PHOTON_BIAS_LAT: ${PHOTON_BIAS_LAT:-13.6929}
+      PHOTON_BIAS_LNG: ${PHOTON_BIAS_LNG:--89.2182}
+    networks:
+      - busapp-internal
+
+  admin:
+    build:
+      context: ./admin
+      dockerfile: Dockerfile
+    container_name: busapp-prod-admin
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-Bus App Admin}
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:?APP_KEY is required}
+      APP_URL: https://${ADMIN_DOMAIN:?ADMIN_DOMAIN is required}
+      APP_LOCALE: ${APP_LOCALE:-es}
+      APP_FALLBACK_LOCALE: ${APP_FALLBACK_LOCALE:-es}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/El_Salvador}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-*}
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: ${ADMIN_LOG_LEVEL:-warning}
+      DB_CONNECTION: pgsql
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_DATABASE: ${POSTGRES_DB:-busapp}
+      DB_USERNAME: ${POSTGRES_USER:-busapp}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DB_SCHEMA: ${DB_SCHEMA:-admin}
+      DB_SSLMODE: ${DB_SSLMODE:-disable}
+      SESSION_DRIVER: database
+      SESSION_LIFETIME: "120"
+      SESSION_ENCRYPT: "false"
+      SESSION_SECURE_COOKIE: "true"
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+      REDIS_CLIENT: predis
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      REDIS_TELEMETRY_DB: ${REDIS_TELEMETRY_DB:-0}
+      GO_API_URL: ${GO_API_URL:-http://api:8080}
+      MAP_TILE_URL: ${MAP_TILE_URL:-https://tile.openstreetmap.org/{z}/{x}/{y}.png}
+      MAP_DEFAULT_LAT: ${MAP_DEFAULT_LAT:-13.6929}
+      MAP_DEFAULT_LNG: ${MAP_DEFAULT_LNG:--89.2182}
+      MAP_DEFAULT_ZOOM: ${MAP_DEFAULT_ZOOM:-13}
+      ADMIN_DEFAULT_EMAIL: ${ADMIN_DEFAULT_EMAIL:-admin@busapp.org}
+      ADMIN_DEFAULT_PASSWORD: ${ADMIN_DEFAULT_PASSWORD:?ADMIN_DEFAULT_PASSWORD is required}
+    volumes:
+      - admin_storage:/var/www/html/storage/app
+    networks:
+      - busapp-internal
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: busapp-prod-caddy
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on:
+      - api
+      - admin
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?API_DOMAIN is required}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?ADMIN_DOMAIN is required}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - busapp-internal
+
+networks:
+  busapp-internal:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  admin_storage:
+  caddy_data:
+  caddy_config:

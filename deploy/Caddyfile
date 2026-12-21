@@ -1,0 +1,19 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$API_DOMAIN} {
+	# Avoid compressing SSE streams so events flush immediately to mobile clients.
+	@not_sse not path */stream
+	encode @not_sse zstd gzip
+
+	reverse_proxy api:8080 {
+		flush_interval -1
+	}
+}
+
+{$ADMIN_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy admin:8080
+}

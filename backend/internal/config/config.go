@@ -17,6 +17,7 @@ type Config struct {
 	RedisAddr                    string
 	RedisPassword                string
 	RedisDB                      int
+	RedisTLS                     bool
 	LogLevel                     string
 	PingMinIntervalSeconds       int
 	CorridorMaxMeters            float64
@@ -56,6 +57,11 @@ func LoadWithEnvFile(envPath string) (Config, error) {
 	}
 	if redisDB < 0 {
 		return Config{}, fmt.Errorf("REDIS_DB must be >= 0, got %d", redisDB)
+	}
+
+	redisTLS, err := getEnvBool("REDIS_TLS", false)
+	if err != nil {
+		return Config{}, err
 	}
 
 	pingMinInterval, err := getEnvInt("PING_MIN_INTERVAL_SECONDS", 10)
@@ -159,6 +165,7 @@ func LoadWithEnvFile(envPath string) (Config, error) {
 		RedisAddr:                    getEnvString("REDIS_ADDR", "localhost:6379"),
 		RedisPassword:                getEnvString("REDIS_PASSWORD", ""),
 		RedisDB:                      redisDB,
+		RedisTLS:                     redisTLS,
 		LogLevel:                     getEnvString("LOG_LEVEL", "info"),
 		PingMinIntervalSeconds:       pingMinInterval,
 		CorridorMaxMeters:            corridorMaxMeters,
@@ -261,6 +268,18 @@ func getEnvFloat(key string, fallback float64) (float64, error) {
 		return 0, fmt.Errorf("invalid %s=%q: %w", key, val, err)
 	}
 	return f, nil
+}
+
+func getEnvBool(key string, fallback bool) (bool, error) {
+	val, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(val) == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(val))
+	if err != nil {
+		return false, fmt.Errorf("invalid %s=%q: %w", key, val, err)
+	}
+	return b, nil
 }
 
 func parseCSV(raw string) []string {

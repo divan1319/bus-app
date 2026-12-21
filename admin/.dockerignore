@@ -1,0 +1,17 @@
+.git
+.env
+.env.*
+!.env.example
+vendor/
+node_modules/
+public/build/
+storage/logs/*
+!storage/logs/.gitignore
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/*.key
+bootstrap/cache/*.php
+!bootstrap/cache/.gitignore
+.phpunit.result.cache
+tests/
