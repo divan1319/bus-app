@@ -16,10 +16,28 @@ class _MockLocationService extends Mock implements LocationService {}
 class _MockTelemetryRepository extends Mock implements TelemetryRepository {}
 
 class _FakeBackgroundTrackingService implements BackgroundTrackingService {
+  final StreamController<void> _stopRequestsController =
+      StreamController<void>.broadcast();
+
+  int permissionRequestCalls = 0;
   int startCalls = 0;
   int stopCalls = 0;
-  final List<String> notificationContents = [];
+  int clearPausedAlertCalls = 0;
+  TripNotificationPayload? lastInitialNotification;
+  final List<TripNotificationPayload> notificationPayloads = [];
+  final List<({String title, String body})> pausedAlerts = [];
+  final List<bool> foregroundTransitions = [];
   bool _running = false;
+
+  void emitStopFromNotification() {
+    _running = false;
+    _stopRequestsController.add(null);
+  }
+
+  Future<void> dispose() => _stopRequestsController.close();
+
+  @override
+  Stream<void> get stopRequests => _stopRequestsController.stream;
 
   @override
   bool get isRunning => _running;
@@ -28,22 +46,45 @@ class _FakeBackgroundTrackingService implements BackgroundTrackingService {
   Future<void> initialize() async {}
 
   @override
+  Future<bool> requestNotificationPermission() async {
+    permissionRequestCalls++;
+    return true;
+  }
+
+  @override
   Future<bool> startTracking({
     required String sessionId,
     required int variantId,
     required String apiBaseUrl,
+    TripNotificationPayload? initialNotification,
   }) async {
     startCalls++;
+    lastInitialNotification = initialNotification;
     _running = true;
     return true;
   }
 
   @override
-  Future<void> updateNotification({
+  Future<void> updateNotification(TripNotificationPayload payload) async {
+    notificationPayloads.add(payload);
+  }
+
+  @override
+  Future<void> showPausedAlert({
     required String title,
-    required String content,
+    required String body,
   }) async {
-    notificationContents.add(content);
+    pausedAlerts.add((title: title, body: body));
+  }
+
+  @override
+  Future<void> clearPausedAlert() async {
+    clearPausedAlertCalls++;
+  }
+
+  @override
+  Future<void> setAppInForeground(bool inForeground) async {
+    foregroundTransitions.add(inForeground);
   }
 
   @override
@@ -100,6 +141,7 @@ void main() {
     if (!positionController.isClosed) {
       await positionController.close();
     }
+    await backgroundService.dispose();
   });
 
   TripTrackingBloc buildBloc({
@@ -163,7 +205,9 @@ void main() {
         final emitted = <TripTrackingState>[];
         final sub = bloc.stream.listen(emitted.add);
 
-        bloc.add(const TripStartRequested(7));
+        bloc.add(
+          const TripStartRequested(7, variantLabel: 'Ruta 11AB (Ida)'),
+        );
         await pumpEventQueue();
 
         expect(emitted, [
@@ -171,21 +215,37 @@ void main() {
           const TripActive(
             sessionId: 'session-uuid-1234',
             variantId: 7,
+            variantLabel: 'Ruta 11AB (Ida)',
             pingsSent: 0,
             backgroundActive: true,
           ),
         ]);
+        expect(backgroundService.permissionRequestCalls, 1);
         expect(backgroundService.startCalls, 1);
+        expect(
+          backgroundService.lastInitialNotification,
+          const TripNotificationPayload(
+            title: 'Ruta 11AB (Ida)',
+            statusText: 'Enviando ubicación…',
+            lockScreenActive: true,
+          ),
+        );
 
         positionController.add(_samplePoint(ts: fakeNow));
         await pumpEventQueue();
 
         expect(
           emitted.last,
-          const TripPausedOffRoute(variantId: 7, distanceMeters: 162.4),
+          const TripPausedOffRoute(
+            variantId: 7,
+            distanceMeters: 162.4,
+            variantLabel: 'Ruta 11AB (Ida)',
+          ),
         );
         expect(streamCancelled, isTrue);
         expect(backgroundService.isRunning, isFalse);
+        // App is in foreground, so no redundant paused alert notification.
+        expect(backgroundService.pausedAlerts, isEmpty);
 
         await sub.cancel();
         await bloc.close();
@@ -233,7 +293,7 @@ void main() {
     );
 
     test(
-      'NetworkFailure keeps TripActive alive, retries with backoff, and recovers on success',
+      'NetworkFailure keeps TripActive alive, updates reconnecting notification, retries with backoff, and recovers on success',
       () async {
         when(() => locationService.requestPermission())
             .thenAnswer((_) async => LocationPermissionStatus.granted);
@@ -257,7 +317,7 @@ void main() {
         });
 
         final bloc = buildBloc();
-        bloc.add(const TripStartRequested(4));
+        bloc.add(const TripStartRequested(4, variantLabel: 'Ruta 11AB (Ida)'));
         await pumpEventQueue();
 
         positionController.add(_samplePoint(ts: fakeNow));
@@ -268,6 +328,16 @@ void main() {
         expect(reconnecting.isReconnecting, isTrue);
         expect(reconnecting.reconnectAttempt, 1);
         expect(streamCancelled, isFalse);
+        expect(
+          backgroundService.notificationPayloads.last,
+          const TripNotificationPayload(
+            title: 'Ruta 11AB (Ida)',
+            statusText: 'En vivo · 0 reportes',
+            lockScreenActive: true,
+            isReconnecting: true,
+            reconnectBadgeText: 'Sin red · reintentando (#1)',
+          ),
+        );
 
         // Wait for backoff retry timer to fire and succeed.
         await Future<void>.delayed(const Duration(milliseconds: 80));
@@ -279,8 +349,12 @@ void main() {
         expect(recovered.reconnectAttempt, 0);
         expect(recovered.pingsSent, 1);
         expect(
-          backgroundService.notificationContents,
-          contains('Viaje anónimo activo · 1 reporte'),
+          backgroundService.notificationPayloads.last,
+          const TripNotificationPayload(
+            title: 'Ruta 11AB (Ida)',
+            statusText: 'En vivo · 1 reporte',
+            lockScreenActive: true,
+          ),
         );
 
         await bloc.close();
@@ -316,6 +390,117 @@ void main() {
     );
 
     test(
+      'tapping Detener in the system notification stops the trip and deletes backend session',
+      () async {
+        when(() => locationService.requestPermission())
+            .thenAnswer((_) async => LocationPermissionStatus.granted);
+        when(() => telemetryRepository.stopSession('session-uuid-1234'))
+            .thenAnswer((_) async => const Success<void>(null));
+
+        final bloc = buildBloc();
+        bloc.add(const TripStartRequested(9, variantLabel: 'Ruta 11AB (Ida)'));
+        await pumpEventQueue();
+
+        expect(bloc.state, isA<TripActive>());
+        expect(backgroundService.isRunning, isTrue);
+
+        backgroundService.emitStopFromNotification();
+        await pumpEventQueue();
+
+        expect(bloc.state, const TripStopped());
+        expect(streamCancelled, isTrue);
+        expect(backgroundService.isRunning, isFalse);
+        verify(() => telemetryRepository.stopSession('session-uuid-1234'))
+            .called(1);
+
+        await bloc.close();
+      },
+    );
+
+    test(
+      'leaving the app refreshes the live notification and background off-route shows a paused alert',
+      () async {
+        when(() => locationService.requestPermission())
+            .thenAnswer((_) async => LocationPermissionStatus.granted);
+        var pingCalls = 0;
+        when(
+          () => telemetryRepository.sendPing(
+            sessionId: any(named: 'sessionId'),
+            variantId: any(named: 'variantId'),
+            lat: any(named: 'lat'),
+            lng: any(named: 'lng'),
+            speed: any(named: 'speed'),
+            heading: any(named: 'heading'),
+            timestamp: any(named: 'timestamp'),
+          ),
+        ).thenAnswer((_) async {
+          pingCalls++;
+          if (pingCalls == 1) {
+            return const Success<void>(null);
+          }
+          return const Err<void>(OffRouteFailure(distanceMeters: 215.0));
+        });
+        when(() => telemetryRepository.stopSession('session-uuid-1234'))
+            .thenAnswer((_) async => const Success<void>(null));
+
+        final bloc = buildBloc();
+        bloc.add(const TripStartRequested(11, variantLabel: 'Ruta 11AB (Ida)'));
+        await pumpEventQueue();
+
+        positionController.add(_samplePoint(ts: fakeNow));
+        await pumpEventQueue();
+        final updatesBeforeLeave = backgroundService.notificationPayloads.length;
+
+        // Simulate user exiting the app.
+        bloc.add(const TripAppLifecycleChanged(inForeground: false));
+        await pumpEventQueue();
+
+        expect(backgroundService.foregroundTransitions, [false]);
+        expect(
+          backgroundService.notificationPayloads.length,
+          updatesBeforeLeave + 1,
+        );
+        expect(
+          backgroundService.notificationPayloads.last,
+          const TripNotificationPayload(
+            title: 'Ruta 11AB (Ida)',
+            statusText: 'En vivo · 1 reporte',
+            lockScreenActive: true,
+          ),
+        );
+
+        // Next ping while backgrounded goes off-route -> shows paused alert.
+        fakeNow = fakeNow.add(const Duration(seconds: 12));
+        positionController.add(_samplePoint(ts: fakeNow, lat: 13.7100));
+        await pumpEventQueue();
+
+        expect(bloc.state, isA<TripPausedOffRoute>());
+        expect(backgroundService.pausedAlerts, hasLength(1));
+        expect(
+          backgroundService.pausedAlerts.single.title,
+          'Viaje pausado: fuera de ruta',
+        );
+        expect(
+          backgroundService.pausedAlerts.single.body,
+          contains('~215 m'),
+        );
+
+        // Returning to app clears the paused alert.
+        final clearsBeforeResume = backgroundService.clearPausedAlertCalls;
+        bloc.add(const TripAppLifecycleChanged(inForeground: true));
+        await pumpEventQueue();
+
+        expect(backgroundService.foregroundTransitions, [false, true]);
+        expect(
+          backgroundService.clearPausedAlertCalls,
+          clearsBeforeResume + 1,
+        );
+
+        await bloc.close();
+      },
+    );
+
+    test(
       'throttles pings to minimum 10s interval and updates foreground notification',
       () async {
         when(() => locationService.requestPermission())
@@ -333,7 +518,7 @@ void main() {
         ).thenAnswer((_) async => const Success<void>(null));
 
         final bloc = buildBloc();
-        bloc.add(const TripStartRequested(1));
+        bloc.add(const TripStartRequested(1, variantLabel: 'Ruta 11AB (Ida)'));
         await pumpEventQueue();
 
         // First GPS point sends immediately.
@@ -376,8 +561,12 @@ void main() {
 
         expect((bloc.state as TripActive).pingsSent, 2);
         expect(
-          backgroundService.notificationContents.last,
-          'Viaje anónimo activo · 2 reportes',
+          backgroundService.notificationPayloads.last,
+          const TripNotificationPayload(
+            title: 'Ruta 11AB (Ida)',
+            statusText: 'En vivo · 2 reportes',
+            lockScreenActive: true,
+          ),
         );
 
         await bloc.close();
@@ -385,7 +574,7 @@ void main() {
     );
 
     test(
-      'RateLimitFailure keeps state TripActive without stopping',
+      'RateLimitFailure keeps state TripActive without stopping and updates notification',
       () async {
         when(() => locationService.requestPermission())
             .thenAnswer((_) async => LocationPermissionStatus.granted);
@@ -405,7 +594,7 @@ void main() {
         );
 
         final bloc = buildBloc();
-        bloc.add(const TripStartRequested(2));
+        bloc.add(const TripStartRequested(2, variantLabel: 'Ruta 42 (Ida)'));
         await pumpEventQueue();
 
         positionController.add(_samplePoint(ts: fakeNow));
@@ -414,6 +603,10 @@ void main() {
         expect(bloc.state, isA<TripActive>());
         expect((bloc.state as TripActive).rateLimited, isTrue);
         expect(streamCancelled, isFalse);
+        expect(
+          backgroundService.notificationPayloads.last.statusText,
+          'Enviando con calma (límite de frecuencia)',
+        );
 
         await bloc.close();
       },

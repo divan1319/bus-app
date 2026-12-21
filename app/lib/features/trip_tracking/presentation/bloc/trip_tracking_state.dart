@@ -21,6 +21,7 @@ final class TripActive extends TripTrackingState {
     required this.sessionId,
     required this.variantId,
     required this.pingsSent,
+    this.variantLabel,
     this.lastPingAt,
     this.isSending = false,
     this.rateLimited = false,
@@ -31,6 +32,7 @@ final class TripActive extends TripTrackingState {
 
   final String sessionId;
   final int variantId;
+  final String? variantLabel;
   final DateTime? lastPingAt;
   final int pingsSent;
   final bool isSending;
@@ -40,6 +42,7 @@ final class TripActive extends TripTrackingState {
   final bool backgroundActive;
 
   TripActive copyWith({
+    String? variantLabel,
     DateTime? lastPingAt,
     int? pingsSent,
     bool? isSending,
@@ -51,6 +54,7 @@ final class TripActive extends TripTrackingState {
     return TripActive(
       sessionId: sessionId,
       variantId: variantId,
+      variantLabel: variantLabel ?? this.variantLabel,
       lastPingAt: lastPingAt ?? this.lastPingAt,
       pingsSent: pingsSent ?? this.pingsSent,
       isSending: isSending ?? this.isSending,
@@ -65,6 +69,7 @@ final class TripActive extends TripTrackingState {
   List<Object?> get props => [
         sessionId,
         variantId,
+        variantLabel,
         lastPingAt,
         pingsSent,
         isSending,
@@ -79,26 +84,30 @@ final class TripPausedOffRoute extends TripTrackingState {
   const TripPausedOffRoute({
     required this.variantId,
     required this.distanceMeters,
+    this.variantLabel,
   });
 
   final int variantId;
   final double distanceMeters;
+  final String? variantLabel;
 
   @override
-  List<Object?> get props => [variantId, distanceMeters];
+  List<Object?> get props => [variantId, distanceMeters, variantLabel];
 }
 
 final class TripPausedImmobile extends TripTrackingState {
   const TripPausedImmobile({
     required this.variantId,
     required this.stationarySeconds,
+    this.variantLabel,
   });
 
   final int variantId;
   final int stationarySeconds;
+  final String? variantLabel;
 
   @override
-  List<Object?> get props => [variantId, stationarySeconds];
+  List<Object?> get props => [variantId, stationarySeconds, variantLabel];
 }
 
 final class TripStopped extends TripTrackingState {

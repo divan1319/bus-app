@@ -21,12 +21,13 @@ sealed class TripTrackingEvent extends Equatable {
 }
 
 final class TripStartRequested extends TripTrackingEvent {
-  const TripStartRequested(this.variantId);
+  const TripStartRequested(this.variantId, {this.variantLabel});
 
   final int variantId;
+  final String? variantLabel;
 
   @override
-  List<Object?> get props => [variantId];
+  List<Object?> get props => [variantId, variantLabel];
 }
 
 final class TripStopRequested extends TripTrackingEvent {
@@ -35,6 +36,15 @@ final class TripStopRequested extends TripTrackingEvent {
 
 final class TripResetRequested extends TripTrackingEvent {
   const TripResetRequested();
+}
+
+final class TripAppLifecycleChanged extends TripTrackingEvent {
+  const TripAppLifecycleChanged({required this.inForeground});
+
+  final bool inForeground;
+
+  @override
+  List<Object?> get props => [inForeground];
 }
 
 final class _TripLocationUpdated extends TripTrackingEvent {
@@ -87,11 +97,19 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
         _clock = clock ?? DateTime.now,
         super(const TripIdle()) {
     on<TripStartRequested>(_onStartRequested);
+    on<TripAppLifecycleChanged>(_onAppLifecycleChanged);
     on<_TripLocationUpdated>(_onLocationUpdated);
     on<_TripRetryPingRequested>(_onRetryPingRequested);
     on<_TripLocationFailed>(_onLocationFailed);
     on<TripStopRequested>(_onStopRequested);
     on<TripResetRequested>(_onResetRequested);
+
+    _externalStopSubscription =
+        _backgroundTrackingService.stopRequests.listen((_) {
+      if (!isClosed && state is TripActive) {
+        add(const TripStopRequested());
+      }
+    });
   }
 
   static String _defaultSessionIdGenerator() => const Uuid().v4();
@@ -107,11 +125,13 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
   final DateTime Function() _clock;
 
   StreamSubscription<LocationPoint>? _positionSubscription;
+  StreamSubscription<void>? _externalStopSubscription;
   Timer? _retryTimer;
   Timer? _heartbeatTimer;
   LocationPoint? _pendingRetryPoint;
   DateTime? _lastPingSentAt;
   bool _isFetchingPosition = false;
+  bool _isAppInForeground = true;
 
   Future<void> _onStartRequested(
     TripStartRequested event,
@@ -119,6 +139,7 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
   ) async {
     await _stopResources();
     _lastPingSentAt = null;
+    unawaited(_backgroundTrackingService.clearPausedAlert());
 
     emit(const TripRequestingPermission());
 
@@ -150,13 +171,31 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
       return;
     }
 
+    // Request OS notification permission (Android 13+ / iOS) before starting
+    // the foreground service so the live trip card can appear in the notification bar.
+    try {
+      await _backgroundTrackingService.requestNotificationPermission();
+    } on Object {
+      // Best-effort: trip sharing continues even if notification permission fails.
+    }
+    if (isClosed) return;
+
     final sessionId = _sessionIdGenerator();
+    final initialActiveState = TripActive(
+      sessionId: sessionId,
+      variantId: event.variantId,
+      variantLabel: event.variantLabel,
+      pingsSent: 0,
+      isSending: true,
+      backgroundActive: true,
+    );
     var backgroundActive = false;
     try {
       backgroundActive = await _backgroundTrackingService.startTracking(
         sessionId: sessionId,
         variantId: event.variantId,
         apiBaseUrl: apiBaseUrl,
+        initialNotification: _buildNotificationPayload(initialActiveState),
       );
     } on Object {
       backgroundActive = false;
@@ -170,6 +209,7 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
       TripActive(
         sessionId: sessionId,
         variantId: event.variantId,
+        variantLabel: event.variantLabel,
         pingsSent: 0,
         backgroundActive: backgroundActive,
       ),
@@ -200,6 +240,27 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     // streams that don't replay past events) send the first ping right away
     // and get validated against the route corridor.
     unawaited(_fetchCurrentPosition(sessionId));
+  }
+
+  Future<void> _onAppLifecycleChanged(
+    TripAppLifecycleChanged event,
+    Emitter<TripTrackingState> emit,
+  ) async {
+    if (_isAppInForeground == event.inForeground) return;
+    _isAppInForeground = event.inForeground;
+    try {
+      await _backgroundTrackingService.setAppInForeground(event.inForeground);
+    } on Object {
+      // Ignore lifecycle bridge failures.
+    }
+    if (event.inForeground) {
+      unawaited(_backgroundTrackingService.clearPausedAlert());
+      return;
+    }
+    final current = state;
+    if (current is TripActive && current.backgroundActive) {
+      _syncNotification(current);
+    }
   }
 
   void _startHeartbeatTimer(String sessionId) {
@@ -285,7 +346,11 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     if (current is! TripActive) return;
 
     _lastPingSentAt = now;
-    emit(current.copyWith(isSending: true));
+    final sendingState = current.copyWith(isSending: true);
+    emit(sendingState);
+    if (current.pingsSent == 0 && sendingState.backgroundActive) {
+      _syncNotification(sendingState);
+    }
 
     final result = await _telemetryRepository.sendPing(
       sessionId: current.sessionId,
@@ -307,24 +372,17 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
       _cancelRetryTimer();
       _pendingRetryPoint = null;
       final nextPingsSent = latest.pingsSent + 1;
-      emit(
-        latest.copyWith(
-          lastPingAt: now,
-          pingsSent: nextPingsSent,
-          isSending: false,
-          rateLimited: false,
-          isReconnecting: false,
-          reconnectAttempt: 0,
-        ),
+      final updatedState = latest.copyWith(
+        lastPingAt: now,
+        pingsSent: nextPingsSent,
+        isSending: false,
+        rateLimited: false,
+        isReconnecting: false,
+        reconnectAttempt: 0,
       );
-      if (latest.backgroundActive) {
-        final reportWord = nextPingsSent == 1 ? 'reporte' : 'reportes';
-        unawaited(
-          _backgroundTrackingService.updateNotification(
-            title: 'Viaje anónimo activo',
-            content: 'Viaje anónimo activo · $nextPingsSent $reportWord',
-          ),
-        );
+      emit(updatedState);
+      if (updatedState.backgroundActive) {
+        _syncNotification(updatedState);
       }
       return;
     }
@@ -338,8 +396,18 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
           TripPausedImmobile(
             variantId: latest.variantId,
             stationarySeconds: stationarySeconds,
+            variantLabel: latest.variantLabel,
           ),
         );
+        if (!_isAppInForeground) {
+          unawaited(
+            _backgroundTrackingService.showPausedAlert(
+              title: 'Viaje pausado por inmovilidad',
+              body:
+                  'No detectamos movimiento durante $stationarySeconds s. Tu sesión anónima se detuvo.',
+            ),
+          );
+        }
       case OffRouteFailure(:final distanceMeters):
         final shouldCleanupSession = latest.pingsSent > 0;
         await _stopResources();
@@ -351,27 +419,41 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
           TripPausedOffRoute(
             variantId: latest.variantId,
             distanceMeters: distanceMeters,
+            variantLabel: latest.variantLabel,
           ),
         );
+        if (!_isAppInForeground) {
+          unawaited(
+            _backgroundTrackingService.showPausedAlert(
+              title: 'Viaje pausado: fuera de ruta',
+              body:
+                  'Te alejaste ${_formatDistance(distanceMeters)} del recorrido. Tu sesión anónima se detuvo.',
+            ),
+          );
+        }
       case RateLimitFailure():
-        emit(
-          latest.copyWith(
-            isSending: false,
-            rateLimited: true,
-          ),
+        final rateLimitedState = latest.copyWith(
+          isSending: false,
+          rateLimited: true,
         );
+        emit(rateLimitedState);
+        if (rateLimitedState.backgroundActive) {
+          _syncNotification(rateLimitedState);
+        }
       case NetworkFailure():
         final nextAttempt = latest.reconnectAttempt + 1;
         _pendingRetryPoint = point;
         _scheduleRetry(point, nextAttempt);
-        emit(
-          latest.copyWith(
-            isSending: false,
-            rateLimited: false,
-            isReconnecting: true,
-            reconnectAttempt: nextAttempt,
-          ),
+        final reconnectingState = latest.copyWith(
+          isSending: false,
+          rateLimited: false,
+          isReconnecting: true,
+          reconnectAttempt: nextAttempt,
         );
+        emit(reconnectingState);
+        if (reconnectingState.backgroundActive) {
+          _syncNotification(reconnectingState);
+        }
       case ValidationFailure(:final message):
       case ServerFailure(:final message, statusCode: 404):
         await _stopResources();
@@ -385,6 +467,41 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
           ),
         );
     }
+  }
+
+  void _syncNotification(TripActive activeState) {
+    unawaited(
+      _backgroundTrackingService.updateNotification(
+        _buildNotificationPayload(activeState),
+      ),
+    );
+  }
+
+  TripNotificationPayload _buildNotificationPayload(TripActive activeState) {
+    final reportWord = activeState.pingsSent == 1 ? 'reporte' : 'reportes';
+    final statusText = activeState.rateLimited
+        ? 'Enviando con calma (límite de frecuencia)'
+        : (activeState.isSending && activeState.pingsSent == 0)
+            ? 'Enviando ubicación…'
+            : 'En vivo · ${activeState.pingsSent} $reportWord';
+
+    return TripNotificationPayload(
+      title: activeState.variantLabel ?? TripNotificationPayload.defaultTitle,
+      statusText: statusText,
+      lockScreenActive: activeState.backgroundActive,
+      isReconnecting: activeState.isReconnecting,
+      reconnectBadgeText: activeState.isReconnecting
+          ? 'Sin red · reintentando (#${activeState.reconnectAttempt})'
+          : null,
+    );
+  }
+
+  static String _formatDistance(double meters) {
+    if (meters >= 1000) {
+      final km = meters / 1000;
+      return '~${km.toStringAsFixed(1)} km';
+    }
+    return '~${meters.round()} m';
   }
 
   void _scheduleRetry(LocationPoint point, int attempt) {
@@ -415,6 +532,7 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
 
     await _stopResources();
     _lastPingSentAt = null;
+    unawaited(_backgroundTrackingService.clearPausedAlert());
 
     if (activeSessionId != null) {
       // Best-effort cleanup; ignore network errors so stopping always succeeds.
@@ -431,6 +549,7 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
   ) async {
     await _stopResources();
     _lastPingSentAt = null;
+    unawaited(_backgroundTrackingService.clearPausedAlert());
     emit(const TripIdle());
   }
 
@@ -465,6 +584,8 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     _cancelHeartbeatTimer();
     _pendingRetryPoint = null;
     _isFetchingPosition = false;
+    await _externalStopSubscription?.cancel();
+    _externalStopSubscription = null;
     await _positionSubscription?.cancel();
     _positionSubscription = null;
     try {

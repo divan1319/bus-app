@@ -119,7 +119,12 @@ class TripTrackingBar extends StatelessWidget {
       onPressed: canStart
           ? () {
               HapticFeedback.mediumImpact();
-              bloc.add(TripStartRequested(selectedVariantId!));
+              bloc.add(
+                TripStartRequested(
+                  selectedVariantId!,
+                  variantLabel: selectedVariantLabel,
+                ),
+              );
             }
           : null,
       icon: const Icon(Icons.sensors_rounded, size: 18),
@@ -185,7 +190,9 @@ class TripTrackingBar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                selectedVariantLabel ?? 'Viaje anónimo activo',
+                state.variantLabel ??
+                    selectedVariantLabel ??
+                    'Viaje anónimo activo',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -308,7 +315,12 @@ class TripTrackingBar extends StatelessWidget {
           ),
           onPressed: () {
             HapticFeedback.mediumImpact();
-            bloc.add(TripStartRequested(state.variantId));
+            bloc.add(
+              TripStartRequested(
+                state.variantId,
+                variantLabel: state.variantLabel ?? selectedVariantLabel,
+              ),
+            );
           },
           child: const Text('Reintentar'),
         ),
@@ -348,7 +360,12 @@ class TripTrackingBar extends StatelessWidget {
           ),
           onPressed: () {
             HapticFeedback.mediumImpact();
-            bloc.add(TripStartRequested(state.variantId));
+            bloc.add(
+              TripStartRequested(
+                state.variantId,
+                variantLabel: state.variantLabel ?? selectedVariantLabel,
+              ),
+            );
           },
           child: const Text('Reanudar'),
         ),
@@ -400,7 +417,12 @@ class TripTrackingBar extends StatelessWidget {
             ),
             onPressed: () {
               HapticFeedback.mediumImpact();
-              bloc.add(TripStartRequested(selectedVariantId!));
+              bloc.add(
+                TripStartRequested(
+                  selectedVariantId!,
+                  variantLabel: selectedVariantLabel,
+                ),
+              );
             },
             child: const Text('Reintentar'),
           ),

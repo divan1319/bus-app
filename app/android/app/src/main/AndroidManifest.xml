@@ -13,6 +13,13 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <service
+            android:name=".TripTrackingForegroundService"
+            android:foregroundServiceType="location"
+            android:exported="false" />
+        <receiver
+            android:name=".TripNotificationActionReceiver"
+            android:exported="false" />
+        <service
             android:name="id.flutter.flutter_background_service.BackgroundService"
             android:foregroundServiceType="location"
             android:exported="false"

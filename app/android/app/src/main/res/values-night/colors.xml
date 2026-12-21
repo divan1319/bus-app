@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="trip_notif_card_bg">#102017</color>
+    <color name="trip_notif_card_stroke">#734ADE80</color>
+    <color name="trip_notif_card_warning_bg">#241A0B</color>
+    <color name="trip_notif_card_warning_stroke">#99FBBF24</color>
+    <color name="trip_notif_live">#4ADE80</color>
+    <color name="trip_notif_live_halo">#2E4ADE80</color>
+    <color name="trip_notif_warning">#FBBF24</color>
+    <color name="trip_notif_warning_halo">#2EFBBF24</color>
+    <color name="trip_notif_warning_pill_bg">#291D08</color>
+    <color name="trip_notif_warning_pill_stroke">#A692400E</color>
+    <color name="trip_notif_warning_pill_text">#FDE68A</color>
+    <color name="trip_notif_stop_bg">#F87171</color>
+    <color name="trip_notif_stop_text">#FFFFFF</color>
+    <color name="trip_notif_text_primary">#FAFAFA</color>
+    <color name="trip_notif_text_secondary">#A1A1AA</color>
+</resources>

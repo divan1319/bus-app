@@ -21,6 +21,7 @@ import '../../../routes/presentation/bloc/routes_cubit.dart';
 import '../../../routes/presentation/utils/route_color_utils.dart';
 import '../../../routes/presentation/widgets/route_catalog_sheet.dart';
 import '../../../routes/presentation/widgets/route_search_sheet.dart';
+import '../../../trip_tracking/presentation/bloc/trip_tracking_bloc.dart';
 import '../../../trip_tracking/presentation/widgets/trip_tracking_bar.dart';
 import '../bloc/live_buses_cubit.dart';
 import '../widgets/live_buses_layer.dart';
@@ -79,7 +80,8 @@ class HomeMapScreen extends StatefulWidget {
   State<HomeMapScreen> createState() => _HomeMapScreenState();
 }
 
-class _HomeMapScreenState extends State<HomeMapScreen> {
+class _HomeMapScreenState extends State<HomeMapScreen>
+    with WidgetsBindingObserver {
   static const double _sheetInitialSize = 0.24;
   static const double _sheetMinSize = 0.14;
   static const double _sheetMaxSize = 0.72;
@@ -102,6 +104,7 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _sheetController.addListener(_onSheetExtentChanged);
     if (widget.autoLoadRoutes) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -112,7 +115,20 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    final tripBloc = context.read<TripTrackingBloc>();
+    if (state == AppLifecycleState.resumed) {
+      tripBloc.add(const TripAppLifecycleChanged(inForeground: true));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      tripBloc.add(const TripAppLifecycleChanged(inForeground: false));
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sheetController.removeListener(_onSheetExtentChanged);
     _sheetController.dispose();
     _sheetExtent.dispose();

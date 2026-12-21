@@ -1,102 +1,61 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
-import 'package:flutter_background_service/flutter_background_service.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:permission_handler/permission_handler.dart' as ph;
 
 import '../../domain/services/background_tracking_service.dart';
 
-const String kTripTrackingChannelId = 'bus_app_trip_tracking';
-const String kTripTrackingChannelName = 'Viaje anónimo activo';
+const String kTripTrackingChannelName = 'org.busapp.commuter/trip_tracking_service';
+const String kIosTripCategoryId = 'bus_app_trip_tracking_category';
+const String kIosStopTripActionId = 'stop_trip';
 const int kTripTrackingNotificationId = 9042;
+const int kTripPausedAlertNotificationId = 9043;
 
-/// Entry point executed inside the Android/iOS background isolate.
-@pragma('vm:entry-point')
-Future<void> onBackgroundServiceStart(ServiceInstance service) async {
-  DartPluginRegistrant.ensureInitialized();
-
-  final notifications = FlutterLocalNotificationsPlugin();
-  const initSettings = InitializationSettings(
-    android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-    iOS: DarwinInitializationSettings(),
-  );
-  await notifications.initialize(settings: initSettings);
-
-  final updateSub = service.on('updateNotification').listen((event) async {
-    final title = event?['title'] as String? ?? 'Viaje anónimo activo';
-    final content =
-        event?['content'] as String? ?? 'Compartiendo ubicación anónima';
-
-    if (service is AndroidServiceInstance) {
-      await service.setForegroundNotificationInfo(
-        title: title,
-        content: content,
-      );
-    }
-
-    await notifications.show(
-      id: kTripTrackingNotificationId,
-      title: title,
-      body: content,
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          kTripTrackingChannelId,
-          kTripTrackingChannelName,
-          importance: Importance.low,
-          priority: Priority.low,
-          ongoing: true,
-          autoCancel: false,
-          icon: '@mipmap/ic_launcher',
-        ),
-        iOS: DarwinNotificationDetails(),
-      ),
-    );
-  });
-
-  service.on('stop').listen((_) async {
-    await updateSub.cancel();
-    await notifications.cancel(id: kTripTrackingNotificationId);
-    await service.stopSelf();
-  });
-}
-
-/// iOS background fetch/location handler.
-@pragma('vm:entry-point')
-Future<bool> onIosBackground(ServiceInstance service) async {
-  WidgetsFlutterBinding.ensureInitialized();
-  DartPluginRegistrant.ensureInitialized();
-  return true;
-}
-
-/// Platform implementation of [BackgroundTrackingService] backed by
-/// `flutter_background_service` and `flutter_local_notifications`.
+/// Platform implementation of [BackgroundTrackingService].
 ///
-/// Automatically degrades to a safe no-op on non-mobile platforms (web, Linux,
-/// macOS, Windows, and widget tests).
+/// - **Android:** delegates to the native `TripTrackingForegroundService` via
+///   [MethodChannel], rendering a live ongoing notification card matching
+///   `TripTrackingBar` (route title, live report counter, lock-screen badge,
+///   privacy notice, and a working `Detener` button) under a real
+///   `foregroundServiceType="location"` service.
+/// - **iOS:** uses `flutter_local_notifications` to display the live trip card
+///   with a `Detener` action when the user leaves the app.
+/// - **Web / Desktop / Tests:** degrades cleanly to a no-op.
 class FlutterBackgroundTrackingService implements BackgroundTrackingService {
   FlutterBackgroundTrackingService({
-    this._service,
-    this._notifications,
-  });
+    MethodChannel? androidChannel,
+    this.notifications,
+    this.notificationPermissionRequester,
+  }) : _androidChannel =
+            androidChannel ?? const MethodChannel(kTripTrackingChannelName);
 
-  final FlutterBackgroundService? _service;
-  final FlutterLocalNotificationsPlugin? _notifications;
+  final MethodChannel _androidChannel;
+  @visibleForTesting
+  final FlutterLocalNotificationsPlugin? notifications;
+  @visibleForTesting
+  final Future<bool> Function()? notificationPermissionRequester;
+
+  final StreamController<void> _stopRequestsController =
+      StreamController<void>.broadcast();
 
   bool _initialized = false;
   bool _running = false;
+  bool _inForeground = true;
 
-  bool get _isSupportedMobile =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  FlutterBackgroundService get _resolvedService =>
-      _service ?? FlutterBackgroundService();
+  bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  bool get _isSupportedMobile => _isAndroid || _isIos;
 
   FlutterLocalNotificationsPlugin get _resolvedNotifications =>
-      _notifications ?? FlutterLocalNotificationsPlugin();
+      notifications ?? FlutterLocalNotificationsPlugin();
+
+  @override
+  Stream<void> get stopRequests => _stopRequestsController.stream;
 
   @override
   bool get isRunning => _running;
@@ -106,49 +65,101 @@ class FlutterBackgroundTrackingService implements BackgroundTrackingService {
     if (_initialized || !_isSupportedMobile) return;
 
     try {
-      const channel = AndroidNotificationChannel(
-        kTripTrackingChannelId,
-        kTripTrackingChannelName,
-        description:
-            'Muestra el estado de tu viaje anónimo mientras compartes tu ubicación.',
-        importance: Importance.low,
-      );
+      if (_isAndroid) {
+        _androidChannel.setMethodCallHandler(_handleAndroidMethodCall);
+        await _androidChannel.invokeMethod<void>('initialize');
+        _initialized = true;
+        return;
+      }
 
-      final notifications = _resolvedNotifications;
-      await notifications.initialize(
-        settings: const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-          iOS: DarwinInitializationSettings(),
-        ),
-      );
-      await notifications
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(channel);
+      if (_isIos) {
+        final notifications = _resolvedNotifications;
+        final darwinSettings = DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+          defaultPresentAlert: false,
+          defaultPresentBanner: false,
+          defaultPresentSound: false,
+          defaultPresentBadge: false,
+          notificationCategories: <DarwinNotificationCategory>[
+            DarwinNotificationCategory(
+              kIosTripCategoryId,
+              actions: <DarwinNotificationAction>[
+                DarwinNotificationAction.plain(
+                  kIosStopTripActionId,
+                  'Detener',
+                  options: const <DarwinNotificationActionOption>{
+                    DarwinNotificationActionOption.destructive,
+                  },
+                ),
+              ],
+            ),
+          ],
+        );
 
-      await _resolvedService.configure(
-        androidConfiguration: AndroidConfiguration(
-          onStart: onBackgroundServiceStart,
-          autoStart: false,
-          isForegroundMode: true,
-          notificationChannelId: kTripTrackingChannelId,
-          initialNotificationTitle: 'Viaje anónimo activo',
-          initialNotificationContent:
-              'Compartiendo tu ubicación de forma anónima',
-          foregroundServiceNotificationId: kTripTrackingNotificationId,
-          foregroundServiceTypes: const [AndroidForegroundType.location],
-        ),
-        iosConfiguration: IosConfiguration(
-          autoStart: false,
-          onForeground: onBackgroundServiceStart,
-          onBackground: onIosBackground,
-        ),
-      );
-      _initialized = true;
+        await notifications.initialize(
+          settings: InitializationSettings(iOS: darwinSettings),
+          onDidReceiveNotificationResponse: _handleIosNotificationResponse,
+        );
+        _initialized = true;
+      }
     } on Object {
-      // Safe fallback when plugin channels are unavailable (e.g. tests).
+      // Safe fallback when platform channels are unavailable (e.g. widget tests).
       _initialized = false;
     }
+  }
+
+  Future<dynamic> _handleAndroidMethodCall(MethodCall call) async {
+    if (call.method == 'stopRequested') {
+      _running = false;
+      if (!_stopRequestsController.isClosed) {
+        _stopRequestsController.add(null);
+      }
+    }
+  }
+
+  void _handleIosNotificationResponse(NotificationResponse response) {
+    if (response.actionId == kIosStopTripActionId &&
+        !_stopRequestsController.isClosed) {
+      _stopRequestsController.add(null);
+    }
+  }
+
+  @override
+  Future<bool> requestNotificationPermission() async {
+    if (!_isSupportedMobile) return false;
+
+    final customRequester = notificationPermissionRequester;
+    if (customRequester != null) {
+      return customRequester();
+    }
+
+    try {
+      if (_isAndroid) {
+        final status = await ph.Permission.notification.status;
+        if (status.isGranted) return true;
+        if (status.isPermanentlyDenied) return false;
+        final requested = await ph.Permission.notification.request();
+        return requested.isGranted;
+      }
+
+      if (_isIos) {
+        final granted = await _resolvedNotifications
+            .resolvePlatformSpecificImplementation<
+                IOSFlutterLocalNotificationsPlugin>()
+            ?.requestPermissions(
+              alert: true,
+              badge: false,
+              sound: false,
+            );
+        return granted ?? false;
+      }
+    } on Object {
+      return false;
+    }
+
+    return false;
   }
 
   @override
@@ -156,6 +167,7 @@ class FlutterBackgroundTrackingService implements BackgroundTrackingService {
     required String sessionId,
     required int variantId,
     required String apiBaseUrl,
+    TripNotificationPayload? initialNotification,
   }) async {
     if (!_isSupportedMobile) return false;
     if (!_initialized) {
@@ -163,37 +175,141 @@ class FlutterBackgroundTrackingService implements BackgroundTrackingService {
       if (!_initialized) return false;
     }
 
+    final payload = initialNotification ??
+        const TripNotificationPayload(
+          title: TripNotificationPayload.defaultTitle,
+          statusText: 'Enviando ubicación…',
+        );
+
     try {
-      final service = _resolvedService;
-      final started = await service.startService();
-      _running = started;
-      if (started) {
-        service.invoke('configure', <String, dynamic>{
-          'session_id': sessionId,
-          'variant_id': variantId,
-          'api_base_url': apiBaseUrl,
-        });
+      if (_isAndroid) {
+        final started = await _androidChannel.invokeMethod<bool>(
+          'startTracking',
+          <String, Object?>{
+            'sessionId': sessionId,
+            'variantId': variantId,
+            'apiBaseUrl': apiBaseUrl,
+            'notification': payload.toMap(),
+          },
+        );
+        _running = started ?? false;
+        return _running;
       }
-      return started;
+
+      if (_isIos) {
+        _running = true;
+        if (!_inForeground) {
+          await _showIosActiveNotification(payload);
+        }
+        return true;
+      }
     } on Object {
       _running = false;
       return false;
     }
+
+    return false;
   }
 
   @override
-  Future<void> updateNotification({
-    required String title,
-    required String content,
-  }) async {
+  Future<void> updateNotification(TripNotificationPayload payload) async {
     if (!_isSupportedMobile || !_running) return;
+
     try {
-      _resolvedService.invoke('updateNotification', <String, dynamic>{
-        'title': title,
-        'content': content,
-      });
+      if (_isAndroid) {
+        await _androidChannel.invokeMethod<void>(
+          'updateNotification',
+          payload.toMap(),
+        );
+        return;
+      }
+
+      if (_isIos && !_inForeground) {
+        await _showIosActiveNotification(payload);
+      }
     } on Object {
       // Ignore notification update errors on detached services.
+    }
+  }
+
+  @override
+  Future<void> showPausedAlert({
+    required String title,
+    required String body,
+  }) async {
+    if (!_isSupportedMobile) return;
+
+    try {
+      if (_isAndroid) {
+        await _androidChannel.invokeMethod<void>(
+          'showPausedAlert',
+          <String, Object?>{'title': title, 'body': body},
+        );
+        return;
+      }
+
+      if (_isIos) {
+        await _resolvedNotifications.show(
+          id: kTripPausedAlertNotificationId,
+          title: title,
+          body: body,
+          notificationDetails: const NotificationDetails(
+            iOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentBanner: true,
+              presentList: true,
+              presentSound: true,
+            ),
+          ),
+        );
+      }
+    } on Object {
+      // Ignore notification errors when platform channels are unavailable.
+    }
+  }
+
+  @override
+  Future<void> clearPausedAlert() async {
+    if (!_isSupportedMobile) return;
+
+    try {
+      if (_isAndroid) {
+        await _androidChannel.invokeMethod<void>('clearPausedAlert');
+        return;
+      }
+
+      if (_isIos) {
+        await _resolvedNotifications.cancel(id: kTripPausedAlertNotificationId);
+      }
+    } on Object {
+      // Ignore clear errors.
+    }
+  }
+
+  @override
+  Future<void> setAppInForeground(bool inForeground) async {
+    _inForeground = inForeground;
+    if (!_isSupportedMobile) return;
+
+    try {
+      if (_isAndroid) {
+        await _androidChannel.invokeMethod<void>(
+          'setAppInForeground',
+          <String, Object?>{'inForeground': inForeground},
+        );
+        return;
+      }
+
+      if (_isIos) {
+        if (inForeground) {
+          await _resolvedNotifications.cancel(id: kTripTrackingNotificationId);
+          await _resolvedNotifications.cancel(
+            id: kTripPausedAlertNotificationId,
+          );
+        }
+      }
+    } on Object {
+      // Ignore lifecycle bridge errors.
     }
   }
 
@@ -203,12 +319,42 @@ class FlutterBackgroundTrackingService implements BackgroundTrackingService {
       _running = false;
       return;
     }
+
     try {
-      _resolvedService.invoke('stop');
+      if (_isAndroid) {
+        await _androidChannel.invokeMethod<void>('stopTracking');
+      } else if (_isIos) {
+        await _resolvedNotifications.cancel(id: kTripTrackingNotificationId);
+      }
     } on Object {
-      // Ignore stop invocation errors.
+      // Ignore stop errors so teardown always completes cleanly.
     } finally {
       _running = false;
     }
+  }
+
+  Future<void> _showIosActiveNotification(
+    TripNotificationPayload payload,
+  ) async {
+    final subtitle = payload.reconnectBadgeText ??
+        (payload.lockScreenActive ? 'Activo con pantalla bloqueada' : null);
+    final body = '${payload.statusText}\n${payload.privacyNotice}';
+
+    await _resolvedNotifications.show(
+      id: kTripTrackingNotificationId,
+      title: payload.title,
+      body: body,
+      notificationDetails: NotificationDetails(
+        iOS: DarwinNotificationDetails(
+          subtitle: subtitle,
+          categoryIdentifier: kIosTripCategoryId,
+          presentAlert: false,
+          presentBanner: false,
+          presentList: true,
+          presentSound: false,
+          presentBadge: false,
+        ),
+      ),
+    );
   }
 }
