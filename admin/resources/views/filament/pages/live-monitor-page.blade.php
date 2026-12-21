@@ -1,5 +1,6 @@
-@once
-    <style>
+<x-filament-panels::page>
+    @assets
+        <style>
         .ba-live-stack {
             display: flex;
             flex-direction: column;
@@ -164,6 +165,7 @@
                         const nextVariantId = detail.selectedVariantId ? Number(detail.selectedVariantId) : null;
                         const variantChanged = nextVariantId !== this.selectedVariantId;
                         this.selectedVariantId = nextVariantId;
+                        this.initialBuses = buses;
 
                         if (variantChanged) {
                             this.applyPolylineSelection();
@@ -428,10 +430,9 @@
                 },
             };
         };
-    </script>
-@endonce
+        </script>
+    @endassets
 
-<x-filament-panels::page>
     @php
         $displayedBuses = $this->activeBuses();
         $isClustered = $viewMode === 'clustered';
@@ -480,7 +481,9 @@
                         size="sm"
                         color="gray"
                         icon="heroicon-o-arrow-path"
-                        wire:click="refreshSnapshot"
+                        wire:click="refreshNow"
+                        wire:loading.attr="disabled"
+                        wire:target="refreshNow"
                     >
                         Actualizar ahora
                     </x-filament::button>
@@ -535,6 +538,7 @@
             description="Trazos activos desde PostGIS y posiciones efímeras desde Redis (sin reconstruir el mapa entre actualizaciones)."
         >
             <div
+                wire:ignore
                 x-data="window.busAppLiveMonitor({
                     defaultLat: @js($defaultLat),
                     defaultLng: @js($defaultLng),
@@ -559,7 +563,7 @@
                     </x-filament::button>
                 </div>
 
-                <div wire:ignore class="ba-live-map-shell">
+                <div class="ba-live-map-shell">
                     <div x-ref="liveMap" style="width: 100%; height: 100%;"></div>
                 </div>
             </div>
@@ -608,6 +612,7 @@
                                     $reportCount = (int) ($bus['report_count'] ?? 1);
                                 @endphp
                                 <tr
+                                    wire:key="live-bus-{{ $viewMode }}-{{ $rowId }}"
                                     class="ba-live-row-clickable"
                                     x-on:click="$dispatch('live-bus-focus', { sessionId: @js($rowId) })"
                                     title="Centrar en el mapa"

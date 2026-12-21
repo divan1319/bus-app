@@ -1,5 +1,6 @@
-@once
-    <style>
+<x-filament-panels::page>
+    @assets
+        <style>
         .ba-sync-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
@@ -44,10 +45,9 @@
             flex-wrap: wrap;
             gap: 0.5rem;
         }
-    </style>
-@endonce
+        </style>
+    @endassets
 
-<x-filament-panels::page>
     <div class="ba-sync-grid">
         <x-filament::section
             heading="Importar GeoJSON"

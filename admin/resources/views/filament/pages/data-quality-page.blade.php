@@ -1,5 +1,6 @@
-@once
-    <style>
+<x-filament-panels::page>
+    @assets
+        <style>
         .ba-dq-stack {
             display: flex;
             flex-direction: column;
@@ -125,10 +126,9 @@
         .dark .ba-dq-link {
             color: #60a5fa;
         }
-    </style>
-@endonce
+        </style>
+    @endassets
 
-<x-filament-panels::page>
     @php
         $summary = $report['summary'] ?? [];
         $statusOk = ($summary['status'] ?? 'ok') === 'ok';

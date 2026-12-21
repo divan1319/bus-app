@@ -423,6 +423,8 @@ class PagesAndWidgetsTest extends TestCase
             ->assertSee('88s')
             ->call('refreshSnapshot')
             ->assertDispatched('live-buses-updated')
+            ->call('refreshNow')
+            ->assertDispatched('live-buses-updated')
             ->set('viewMode', 'raw')
             ->assertSee('9a1b2c3d')
             ->assertDispatched('live-buses-updated', viewMode: 'raw')

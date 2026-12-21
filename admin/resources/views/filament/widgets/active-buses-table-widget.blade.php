@@ -2,8 +2,16 @@
     $pollingInterval = $this->getPollingInterval();
 @endphp
 
-@once
-    <style>
+<x-filament-widgets::widget
+    :attributes="
+        (new \Filament\Support\View\ComponentAttributeBag)
+            ->merge([
+                'wire:poll.' . $pollingInterval => $pollingInterval ? true : null,
+            ], escape: false)
+    "
+>
+    @assets
+        <style>
         .ba-wi-header {
             display: flex;
             flex-wrap: wrap;
@@ -75,17 +83,9 @@
             font-size: 0.875rem;
             opacity: 0.78;
         }
-    </style>
-@endonce
+        </style>
+    @endassets
 
-<x-filament-widgets::widget
-    :attributes="
-        (new \Filament\Support\View\ComponentAttributeBag)
-            ->merge([
-                'wire:poll.' . $pollingInterval => $pollingInterval ? true : null,
-            ], escape: false)
-    "
->
     <x-filament::section>
         <div class="ba-wi-header">
             <div>

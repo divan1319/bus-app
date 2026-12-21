@@ -94,6 +94,11 @@ class LiveMonitorPage extends Page
         );
     }
 
+    public function refreshNow(): void
+    {
+        $this->refreshSnapshot(dispatchEvent: true);
+    }
+
     public function refreshSnapshot(bool $dispatchEvent = true): void
     {
         $service = app(TelemetryMonitorService::class);
