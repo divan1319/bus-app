@@ -113,7 +113,7 @@ func main() {
 	telemetryPipe := pipeline.New(
 		pipeline.NewValidateStage(),
 		pipeline.NewRateLimitStage(telemetryRepo, pingMinInterval),
-		pipeline.NewCorridorStage(corridorRepo, cfg.CorridorMaxMeters),
+		pipeline.NewCorridorStage(corridorRepo, cfg.CorridorMaxMeters).WithEvictor(telemetryRepo),
 		pipeline.NewImmobilityStage(telemetryRepo, telemetryRepo, immobilityMax, cfg.ImmobilityMinMoveMeters, anchorTTL),
 		pipeline.NewStoreStage(telemetryRepo, sessionTTL),
 	)

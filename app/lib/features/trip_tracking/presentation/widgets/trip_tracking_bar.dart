@@ -251,7 +251,7 @@ class TripTrackingBar extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Te alejaste ~${state.distanceMeters.round()} m del recorrido. Tu sesión anónima se detuvo.',
+                  'Te alejaste ${_formatDistance(state.distanceMeters)} del recorrido. Tu sesión anónima se detuvo.',
                   style: const TextStyle(
                     fontSize: 12,
                     color: Color(0xFF92400E),
@@ -403,5 +403,13 @@ class TripTrackingBar extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String _formatDistance(double meters) {
+    if (meters >= 1000) {
+      final km = meters / 1000;
+      return '~${km.toStringAsFixed(1)} km';
+    }
+    return '~${meters.round()} m';
   }
 }

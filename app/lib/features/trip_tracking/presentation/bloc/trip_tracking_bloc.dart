@@ -77,6 +77,7 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     BackoffPolicy? backoffPolicy,
     this.apiBaseUrl = '',
     this.minPingInterval = const Duration(seconds: 10),
+    this.heartbeatInterval = const Duration(seconds: 15),
     String Function()? sessionIdGenerator,
     DateTime Function()? clock,
   })  : _backgroundTrackingService =
@@ -101,13 +102,16 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
   final BackoffPolicy _backoffPolicy;
   final String apiBaseUrl;
   final Duration minPingInterval;
+  final Duration heartbeatInterval;
   final String Function() _sessionIdGenerator;
   final DateTime Function() _clock;
 
   StreamSubscription<LocationPoint>? _positionSubscription;
   Timer? _retryTimer;
+  Timer? _heartbeatTimer;
   LocationPoint? _pendingRetryPoint;
   DateTime? _lastPingSentAt;
+  bool _isFetchingPosition = false;
 
   Future<void> _onStartRequested(
     TripStartRequested event,
@@ -190,6 +194,60 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
         }
       },
     );
+
+    _startHeartbeatTimer(sessionId);
+    // Fetch an immediate GPS fix so stationary users (or shared broadcast
+    // streams that don't replay past events) send the first ping right away
+    // and get validated against the route corridor.
+    unawaited(_fetchCurrentPosition(sessionId));
+  }
+
+  void _startHeartbeatTimer(String sessionId) {
+    _cancelHeartbeatTimer();
+    _heartbeatTimer = Timer.periodic(heartbeatInterval, (_) {
+      if (isClosed) return;
+      final current = state;
+      if (current is! TripActive ||
+          current.sessionId != sessionId ||
+          current.isSending ||
+          current.isReconnecting) {
+        return;
+      }
+      final lastSent = _lastPingSentAt;
+      if (lastSent != null && _clock().difference(lastSent) < minPingInterval) {
+        return;
+      }
+      unawaited(_fetchCurrentPosition(sessionId));
+    });
+  }
+
+  Future<void> _fetchCurrentPosition(String sessionId) async {
+    if (_isFetchingPosition || isClosed) return;
+    final current = state;
+    if (current is! TripActive || current.sessionId != sessionId) return;
+
+    _isFetchingPosition = true;
+    try {
+      final result = await _locationService.getCurrentPosition();
+      if (isClosed) return;
+      final latest = state;
+      if (latest is! TripActive || latest.sessionId != sessionId) return;
+
+      result.fold(
+        onFailure: (failure) {
+          if (failure is PermissionFailure) {
+            add(_TripLocationFailed(failure.message));
+          }
+        },
+        onSuccess: (point) {
+          add(_TripLocationUpdated(point));
+        },
+      );
+    } on Object {
+      // Ignore transient location fetch failures; stream/heartbeat will retry.
+    } finally {
+      _isFetchingPosition = false;
+    }
   }
 
   Future<void> _onLocationUpdated(
@@ -283,8 +341,12 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
           ),
         );
       case OffRouteFailure(:final distanceMeters):
+        final shouldCleanupSession = latest.pingsSent > 0;
         await _stopResources();
         _lastPingSentAt = null;
+        if (shouldCleanupSession) {
+          unawaited(_telemetryRepository.stopSession(latest.sessionId));
+        }
         emit(
           TripPausedOffRoute(
             variantId: latest.variantId,
@@ -310,6 +372,11 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
             reconnectAttempt: nextAttempt,
           ),
         );
+      case ValidationFailure(:final message):
+      case ServerFailure(:final message, statusCode: 404):
+        await _stopResources();
+        _lastPingSentAt = null;
+        emit(TripError(message: message));
       default:
         emit(
           latest.copyWith(
@@ -372,9 +439,16 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
     _retryTimer = null;
   }
 
+  void _cancelHeartbeatTimer() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+  }
+
   Future<void> _stopResources() async {
     _cancelRetryTimer();
+    _cancelHeartbeatTimer();
     _pendingRetryPoint = null;
+    _isFetchingPosition = false;
     final sub = _positionSubscription;
     _positionSubscription = null;
     await sub?.cancel();
@@ -388,7 +462,9 @@ class TripTrackingBloc extends Bloc<TripTrackingEvent, TripTrackingState> {
   @override
   Future<void> close() async {
     _cancelRetryTimer();
+    _cancelHeartbeatTimer();
     _pendingRetryPoint = null;
+    _isFetchingPosition = false;
     await _positionSubscription?.cancel();
     _positionSubscription = null;
     try {

@@ -104,7 +104,7 @@ class _HomeMapScreenState extends State<HomeMapScreen> {
   void _ensureUserLocationSubscription() {
     if (_userLocationSubscription != null) return;
     _userLocationSubscription = widget.locationService
-        .positionStream(distanceFilterMeters: 25)
+        .positionStream(distanceFilterMeters: 15)
         .listen(
       (point) {
         if (!mounted) return;

@@ -91,6 +91,9 @@ void main() {
     when(
       () => locationService.positionStream(distanceFilterMeters: 15),
     ).thenAnswer((_) => positionController.stream);
+    when(
+      () => locationService.getCurrentPosition(),
+    ).thenAnswer((_) => Completer<Result<LocationPoint>>().future);
   });
 
   tearDown(() async {
@@ -101,6 +104,7 @@ void main() {
 
   TripTrackingBloc buildBloc({
     Duration minPingInterval = const Duration(seconds: 10),
+    Duration heartbeatInterval = const Duration(seconds: 15),
     BackoffPolicy? backoffPolicy,
   }) {
     return TripTrackingBloc(
@@ -114,6 +118,7 @@ void main() {
           ),
       apiBaseUrl: 'http://localhost:8080',
       minPingInterval: minPingInterval,
+      heartbeatInterval: heartbeatInterval,
       sessionIdGenerator: () => 'session-uuid-1234',
       clock: () => fakeNow,
     );
@@ -456,5 +461,151 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 90));
       expect(pingCalls, 1);
     });
+
+    test(
+      'immediately disconnects off-route stationary user via initial getCurrentPosition even when stream emits nothing',
+      () async {
+        when(() => locationService.requestPermission())
+            .thenAnswer((_) async => LocationPermissionStatus.granted);
+        when(() => locationService.getCurrentPosition()).thenAnswer(
+          (_) async => Success(
+            _samplePoint(ts: fakeNow, lat: 13.6610, lng: -89.2050),
+          ),
+        );
+        when(
+          () => telemetryRepository.sendPing(
+            sessionId: any(named: 'sessionId'),
+            variantId: any(named: 'variantId'),
+            lat: any(named: 'lat'),
+            lng: any(named: 'lng'),
+            speed: any(named: 'speed'),
+            heading: any(named: 'heading'),
+            timestamp: any(named: 'timestamp'),
+          ),
+        ).thenAnswer(
+          (_) async => const Err<void>(OffRouteFailure(distanceMeters: 3450.0)),
+        );
+
+        final bloc = buildBloc();
+        bloc.add(const TripStartRequested(42));
+        await pumpEventQueue();
+
+        expect(
+          bloc.state,
+          const TripPausedOffRoute(variantId: 42, distanceMeters: 3450.0),
+        );
+        expect(streamCancelled, isTrue);
+        expect(backgroundService.isRunning, isFalse);
+
+        await bloc.close();
+      },
+    );
+
+    test(
+      'heartbeat polls getCurrentPosition while stationary and disconnects when off-route mid-trip',
+      () async {
+        when(() => locationService.requestPermission())
+            .thenAnswer((_) async => LocationPermissionStatus.granted);
+        var posCalls = 0;
+        when(() => locationService.getCurrentPosition()).thenAnswer((_) async {
+          posCalls++;
+          if (posCalls == 1) {
+            return Success(_samplePoint(ts: fakeNow));
+          }
+          return Success(
+            _samplePoint(ts: fakeNow, lat: 13.6610, lng: -89.2050),
+          );
+        });
+        var pingCalls = 0;
+        when(
+          () => telemetryRepository.sendPing(
+            sessionId: any(named: 'sessionId'),
+            variantId: any(named: 'variantId'),
+            lat: any(named: 'lat'),
+            lng: any(named: 'lng'),
+            speed: any(named: 'speed'),
+            heading: any(named: 'heading'),
+            timestamp: any(named: 'timestamp'),
+          ),
+        ).thenAnswer((_) async {
+          pingCalls++;
+          if (pingCalls == 1) {
+            return const Success<void>(null);
+          }
+          return const Err<void>(OffRouteFailure(distanceMeters: 420.5));
+        });
+        when(() => telemetryRepository.stopSession('session-uuid-1234'))
+            .thenAnswer((_) async => const Success<void>(null));
+
+        final bloc = buildBloc(
+          minPingInterval: const Duration(milliseconds: 20),
+          heartbeatInterval: const Duration(milliseconds: 40),
+        );
+        bloc.add(const TripStartRequested(7));
+        await pumpEventQueue();
+
+        expect(bloc.state, isA<TripActive>());
+        expect((bloc.state as TripActive).pingsSent, 1);
+
+        // Advance clock past minPingInterval and let heartbeat fire.
+        fakeNow = fakeNow.add(const Duration(seconds: 15));
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+        await pumpEventQueue();
+
+        expect(
+          bloc.state,
+          const TripPausedOffRoute(variantId: 7, distanceMeters: 420.5),
+        );
+        expect(streamCancelled, isTrue);
+        expect(backgroundService.isRunning, isFalse);
+        verify(() => telemetryRepository.stopSession('session-uuid-1234'))
+            .called(1);
+
+        await bloc.close();
+      },
+    );
+
+    test(
+      '404 ServerFailure stops tracking and emits TripError instead of staying silently active',
+      () async {
+        when(() => locationService.requestPermission())
+            .thenAnswer((_) async => LocationPermissionStatus.granted);
+        when(() => locationService.getCurrentPosition()).thenAnswer(
+          (_) async => Success(_samplePoint(ts: fakeNow)),
+        );
+        when(
+          () => telemetryRepository.sendPing(
+            sessionId: any(named: 'sessionId'),
+            variantId: any(named: 'variantId'),
+            lat: any(named: 'lat'),
+            lng: any(named: 'lng'),
+            speed: any(named: 'speed'),
+            heading: any(named: 'heading'),
+            timestamp: any(named: 'timestamp'),
+          ),
+        ).thenAnswer(
+          (_) async => const Err<void>(
+            ServerFailure(
+              message: 'route variant not found',
+              code: 'not_found',
+              statusCode: 404,
+            ),
+          ),
+        );
+
+        final bloc = buildBloc();
+        bloc.add(const TripStartRequested(999));
+        await pumpEventQueue();
+
+        expect(
+          bloc.state,
+          const TripError(message: 'route variant not found'),
+        );
+        expect(streamCancelled, isTrue);
+        expect(backgroundService.isRunning, isFalse);
+
+        await bloc.close();
+      },
+    );
   });
 }

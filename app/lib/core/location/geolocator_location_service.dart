@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 
@@ -60,9 +62,25 @@ class GeolocatorLocationService implements LocationService {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 10),
         ),
       );
       return Success(_toLocationPoint(position));
+    } on TimeoutException {
+      try {
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null) {
+          return Success(_toLocationPoint(lastKnown));
+        }
+      } on Object {
+        // Fall through to timeout error below.
+      }
+      return const Err(
+        UnknownFailure(
+          message: 'No se pudo obtener tu ubicación actual a tiempo.',
+          code: 'location_timeout',
+        ),
+      );
     } on LocationServiceDisabledException {
       return const Err(
         PermissionFailure(
@@ -104,9 +122,15 @@ class GeolocatorLocationService implements LocationService {
   LocationPoint _toLocationPoint(Position position) => LocationPoint(
         lat: position.latitude,
         lng: position.longitude,
-        accuracyMeters: position.accuracy,
-        speedMps: position.speed >= 0 ? position.speed : null,
-        headingDegrees: position.heading >= 0 ? position.heading : null,
+        accuracyMeters: position.accuracy.isFinite ? position.accuracy : null,
+        speedMps: position.speed.isFinite && position.speed >= 0
+            ? position.speed
+            : null,
+        headingDegrees: position.heading.isFinite &&
+                position.heading >= 0 &&
+                position.heading <= 360
+            ? position.heading
+            : null,
         timestamp: position.timestamp,
       );
 }

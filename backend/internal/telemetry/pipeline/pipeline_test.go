@@ -226,6 +226,20 @@ func TestCorridorStage(t *testing.T) {
 		}
 	})
 
+	t.Run("beyond max distance evicts active session when evictor configured", func(t *testing.T) {
+		c := &fakeCorridor{dist: 210.0, exists: true}
+		ev := &fakeEvictor{}
+		stage := pipeline.NewCorridorStage(c, 100).WithEvictor(ev)
+		p := validPing()
+		err := stage.Process(context.Background(), &p)
+		if !errors.Is(err, pipeline.ErrOffRoute) {
+			t.Fatalf("expected ErrOffRoute, got %v", err)
+		}
+		if len(ev.evicted) != 1 || ev.evicted[0] != testUUID {
+			t.Fatalf("expected evicted session %q, got %v", testUUID, ev.evicted)
+		}
+	})
+
 	t.Run("exact boundary passes", func(t *testing.T) {
 		c := &fakeCorridor{dist: 100, exists: true}
 		stage := pipeline.NewCorridorStage(c, 100)
